@@ -243,9 +243,15 @@ def tide_forecast(service_key, obs_code, date=None):
     )
     r.raise_for_status()
     body = r.json()
-    items = body.get("body", {}).get("items", {}).get("item", [])
+    if "response" in body:                      # 응답이 response로 한 번 더 감싸져 오는 경우
+        body = body["response"]
+    items = (body.get("body") or {}).get("items") or {}
+    items = items.get("item", []) if isinstance(items, dict) else items
     if isinstance(items, dict):
         items = [items]
+    if not items:
+        head = body.get("header", {})
+        raise RuntimeError(f"{date} 물때 자료 없음 ({head.get('resultCode', '?')} {head.get('resultMsg', '')})")
     rows = sorted(({"time": it["predcDt"], "level": float(it["predcTdlvVl"]), "extr": it.get("extrSe")}
                    for it in items), key=lambda x: x["time"])
     # 극치구분 코드 뜻이 명세에 없어서, 앞뒤 값과 비교해 만조/간조를 정한다
