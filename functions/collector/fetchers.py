@@ -1,0 +1,209 @@
+"""외부 API에서 데이터를 받아오는 함수들.
+
+- Open-Meteo: 키 없이 바로 동작 (날씨, 바다 예측)
+- 기상청 단기예보·기상특보: 공공데이터포털 키 필요
+- 조석예보·수질자동측정망: 키 필요 + 활용신청 후 명세서에서 주소·항목 이름 확인 필요
+"""
+import math
+from datetime import datetime, timedelta, timezone
+
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
+# 순간적인 연결 끊김에 대비해 3번까지 다시 시도
+_session = requests.Session()
+_session.mount("https://", HTTPAdapter(max_retries=Retry(total=3, backoff_factor=1,
+                                                       status_forcelist=[500, 502, 503, 504])))
+
+KST = timezone(timedelta(hours=9))
+TIMEOUT = 20
+
+
+# ---------------------------------------------------------------- Open-Meteo (키 없음)
+
+def open_meteo_weather(lat, lon, past_days=3, forecast_days=7):
+    """시간별 기온·풍속(m/s)·풍향·강수, 일별 강수 합계."""
+    r = _session.get(
+        "https://api.open-meteo.com/v1/forecast",
+        params={
+            "latitude": lat, "longitude": lon,
+            "hourly": "temperature_2m,wind_speed_10m,wind_direction_10m,precipitation",
+            "daily": "precipitation_sum,temperature_2m_min,temperature_2m_max",
+            "wind_speed_unit": "ms",
+            "past_days": past_days, "forecast_days": forecast_days,
+            "timezone": "Asia/Seoul",
+        },
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+def open_meteo_marine(lat, lon, past_days=7, forecast_days=7):
+    """시간별 파고(m)·바다 표층 수온(모델 예측)."""
+    r = _session.get(
+        "https://marine-api.open-meteo.com/v1/marine",
+        params={
+            "latitude": lat, "longitude": lon,
+            "hourly": "wave_height,sea_surface_temperature",
+            "past_days": past_days, "forecast_days": forecast_days,
+            "timezone": "Asia/Seoul",
+        },
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    return r.json()
+
+
+# ---------------------------------------------------------------- 기상청 (키 필요)
+
+def latlon_to_kma_grid(lat, lon):
+    """위경도 → 기상청 동네예보 격자(nx, ny). 기상청 공식 변환식."""
+    RE, GRID, SLAT1, SLAT2, OLON, OLAT, XO, YO = 6371.00877, 5.0, 30.0, 60.0, 126.0, 38.0, 43, 136
+    DEGRAD = math.pi / 180.0
+    re = RE / GRID
+    slat1, slat2, olon, olat = SLAT1 * DEGRAD, SLAT2 * DEGRAD, OLON * DEGRAD, OLAT * DEGRAD
+    sn = math.log(math.cos(slat1) / math.cos(slat2)) / math.log(
+        math.tan(math.pi * 0.25 + slat2 * 0.5) / math.tan(math.pi * 0.25 + slat1 * 0.5))
+    sf = math.pow(math.tan(math.pi * 0.25 + slat1 * 0.5), sn) * math.cos(slat1) / sn
+    ro = re * sf / math.pow(math.tan(math.pi * 0.25 + olat * 0.5), sn)
+    ra = re * sf / math.pow(math.tan(math.pi * 0.25 + lat * DEGRAD * 0.5), sn)
+    theta = lon * DEGRAD - olon
+    theta = (theta + math.pi) % (2 * math.pi) - math.pi
+    theta *= sn
+    nx = int(math.floor(ra * math.sin(theta) + XO + 0.5))
+    ny = int(math.floor(ro - ra * math.cos(theta) + YO + 0.5))
+    return nx, ny
+
+
+def _kma_base_time(now=None):
+    """단기예보 발표시각(02,05,08,11,14,17,20,23시) 중 가장 최근 것. 발표 후 약 10분 뒤 제공."""
+    now = (now or datetime.now(KST)) - timedelta(minutes=15)
+    hours = [2, 5, 8, 11, 14, 17, 20, 23]
+    cand = [h for h in hours if h <= now.hour]
+    if not cand:
+        now -= timedelta(days=1)
+        h = 23
+    else:
+        h = cand[-1]
+    return now.strftime("%Y%m%d"), f"{h:02d}00"
+
+
+def kma_short_forecast(service_key, lat, lon):
+    """기상청 단기예보: TMP(기온), WSD(풍속), VEC(풍향), PCP(강수), WAV(파고, 바다 격자만)."""
+    nx, ny = latlon_to_kma_grid(lat, lon)
+    base_date, base_time = _kma_base_time()
+    r = _session.get(
+        "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst",
+        params={
+            "serviceKey": service_key, "pageNo": 1, "numOfRows": 1000, "dataType": "JSON",
+            "base_date": base_date, "base_time": base_time, "nx": nx, "ny": ny,
+        },
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    body = r.json()["response"]
+    if body["header"]["resultCode"] != "00":
+        raise RuntimeError(f"기상청 단기예보 오류: {body['header']}")
+    rows = {}
+    for it in body["body"]["items"]["item"]:
+        key = it["fcstDate"] + it["fcstTime"]
+        rows.setdefault(key, {})[it["category"]] = it["fcstValue"]
+    return {"grid": [nx, ny], "base": base_date + base_time, "by_time": rows}
+
+
+def kma_warnings(service_key, stn_id):
+    """기상청 기상특보 목록. 응답 항목 이름은 활용신청 후 명세서로 한 번 확인할 것."""
+    today = datetime.now(KST)
+    r = _session.get(
+        "https://apis.data.go.kr/1360000/WthrWrnInfoService/getWthrWrnList",
+        params={
+            "serviceKey": service_key, "pageNo": 1, "numOfRows": 50, "dataType": "JSON",
+            "stnId": stn_id,
+            "fromTmFc": (today - timedelta(days=2)).strftime("%Y%m%d"),
+            "toTmFc": today.strftime("%Y%m%d"),
+        },
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    body = r.json()["response"]
+    code = body["header"]["resultCode"]
+    if code == "03":   # 데이터 없음 = 특보 없음
+        return []
+    if code != "00":
+        raise RuntimeError(f"기상특보 오류: {body['header']}")
+    return body["body"]["items"]["item"]
+
+
+# ---------------------------------------------------------------- 국립해양조사원 조석예보 (키 필요)
+
+def tide_forecast(service_key, obs_code, date=None):
+    """조석예보(고·저조): 하루치 만조·간조 시각과 조위(cm).
+
+    명세: apis.data.go.kr/1192136/tideFcstHghLw/GetTideFcstHghLwApiService
+    obsCode 예: 목포 DT_0007
+    """
+    date = date or datetime.now(KST).strftime("%Y%m%d")
+    r = _session.get(
+        "https://apis.data.go.kr/1192136/tideFcstHghLw/GetTideFcstHghLwApiService",
+        params={"serviceKey": service_key, "pageNo": 1, "numOfRows": 20, "type": "json",
+                "obsCode": obs_code, "reqDate": date},
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    body = r.json()
+    items = body.get("body", {}).get("items", {}).get("item", [])
+    if isinstance(items, dict):
+        items = [items]
+    rows = sorted(({"time": it["predcDt"], "level": float(it["predcTdlvVl"]), "extr": it.get("extrSe")}
+                   for it in items), key=lambda x: x["time"])
+    # 극치구분 코드 뜻이 명세에 없어서, 앞뒤 값과 비교해 만조/간조를 정한다
+    for i, row in enumerate(rows):
+        nb = [rows[j]["level"] for j in (i - 1, i + 1) if 0 <= j < len(rows)]
+        row["kind"] = "만조" if nb and row["level"] > max(nb) else "간조"
+    return rows
+
+
+# ---------------------------------------------------------------- 해수부 해양수질자동측정망 센서자료 (키 필요)
+
+SENSOR_FIELDS = {
+    "ocWqSnsrStaCd": "station", "rtmOcWtchDtlDt": "time",
+    "ocWqSnsrWtem": "water_temp", "ocWqSnsrSlnty": "salinity",
+    "rtmOcTnQy": "total_n", "rtmOcTpQy": "total_p", "ocWqSnsrNo3nQy": "no3_n",
+    "rtmOcCmclCoxdQy": "cod", "ocWqSnsrDoxn": "do", "ph": "ph",
+}
+
+
+def water_quality_sensor(service_key, station_code="", rows=100):
+    """실시간 해양수질자동측정망 센서자료: 수온·염분·총질소·총인·질산질소·COD·DO·pH.
+
+    명세: apis.data.go.kr/1192000/OceanWemoSnsrRtmInfoService/OceanWemoSeaWaterRtmSnsrInfo
+    station_code를 비우면 모든 정점의 최근 자료가 온다 (정점코드 찾을 때 사용).
+    """
+    import xml.etree.ElementTree as ET
+    params = {"serviceKey": service_key, "pageNo": 1, "numOfRows": rows, "_type": "xml"}
+    if station_code:
+        params["oc_wq_snsr_sta_cd"] = station_code
+    r = _session.get(
+        "https://apis.data.go.kr/1192000/OceanWemoSnsrRtmInfoService/OceanWemoSeaWaterRtmSnsrInfo",
+        params=params, timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    root = ET.fromstring(r.content)
+    code = root.findtext(".//resultCode")
+    if code not in (None, "00", "0"):
+        raise RuntimeError(f"수질 센서자료 오류: {code} {root.findtext('.//resultMsg')}")
+    out = []
+    for it in root.iter("item"):
+        row = {}
+        for src, dst in SENSOR_FIELDS.items():
+            v = it.findtext(src)
+            if v not in (None, ""):
+                try:
+                    row[dst] = float(v) if dst not in ("station", "time") else v
+                except ValueError:
+                    row[dst] = v
+        out.append(row)
+    out.sort(key=lambda x: x.get("time", ""))
+    return out

@@ -1,0 +1,6 @@
+__pycache__/
+venv/
+*.local
+# 서비스 계정 키 파일은 절대 올리지 않기
+*serviceAccount*.json
+*-firebase-adminsdk-*.json

@@ -1,0 +1,17 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 앱은 스냅샷을 읽기만 함. 쓰기는 서버(Cloud Functions)만.
+    match /snapshots/{site} {
+      allow read: if true;
+      allow write: if false;
+      match /history/{doc} {
+        allow read: if true;
+        allow write: if false;
+      }
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
