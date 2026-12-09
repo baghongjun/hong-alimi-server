@@ -213,7 +213,7 @@ def water_quality_sensor(service_key, station_code="", rows=100):
         row = {}
         for src, dst in SENSOR_FIELDS.items():
             v = it.findtext(src)
-            if v not in (None, ""):
+            if v not in (None, "",  "-99", "-99.0"):
                 try:
                     row[dst] = float(v) if dst not in ("station", "time") else v
                 except ValueError:
