@@ -14,7 +14,9 @@ import firebase_admin
 from firebase_admin import credentials, firestore
 
 from collector.config import SITES
+from collector.fetchers import _session
 from collector.snapshot import build_snapshot
+from collector.stations import county_name, site_from_location
 
 
 def main() -> int:
@@ -25,12 +27,29 @@ def main() -> int:
     firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
     db = firestore.client()
 
-    for site_id in SITES:
-        snap = build_snapshot(site_id)
+    jobs = [(site_id, None) for site_id in SITES]
+
+    # 앱에서 추가한 양식장 (Firestore 'sites' 컬렉션)
+    for doc in db.collection("sites").stream():
+        d = doc.to_dict() or {}
+        try:
+            lat, lon = float(d["lat"]), float(d["lon"])
+        except (KeyError, TypeError, ValueError):
+            print(f"[{doc.id}] 위치 정보가 없어 건너뜀")
+            continue
+        county = d.get("county")
+        if county is None:                      # 처음 한 번만 시·군 이름을 찾아 저장
+            county = county_name(lat, lon, _session)
+            doc.reference.update({"county": county})
+        site = site_from_location(str(d.get("name") or "내 양식장")[:30], lat, lon, county)
+        jobs.append((doc.id, site))
+
+    for site_id, site in jobs:
+        snap = build_snapshot(site_id, site)
         ref = db.collection("snapshots").document(site_id)
         ref.set(snap)
         ref.collection("history").document(snap["updated_at"]).set(snap)
-        print(f"[{site_id}] 저장 완료 {snap['updated_at']} · 오류 {len(snap.get('errors', []))}건")
+        print(f"[{site_id}] {snap['name']} 저장 완료 {snap['updated_at']} · 오류 {len(snap.get('errors', []))}건")
         for e in snap.get("errors", []):
             print("   -", e)
     return 0

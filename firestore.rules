@@ -1,14 +1,23 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 앱은 스냅샷을 읽기만 함. 쓰기는 서버(Cloud Functions)만.
+    // 날씨·바다 스냅샷: 앱은 읽기만, 쓰기는 서버(서비스 계정)만
     match /snapshots/{site} {
       allow read: if true;
       allow write: if false;
-      match /history/{doc} {
-        allow read: if true;
-        allow write: if false;
-      }
+    }
+    // 앱에서 추가한 양식장: 읽기 누구나, 추가만 허용(이름·좌표 검사), 수정·삭제는 막음
+    match /sites/{site} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['name', 'lat', 'lon', 'created_at'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 30
+        && request.resource.data.lat is number
+        && request.resource.data.lon is number
+        && request.resource.data.lat > 32.5 && request.resource.data.lat < 39
+        && request.resource.data.lon > 124 && request.resource.data.lon < 132;
+      allow update, delete: if false;
     }
     match /{document=**} {
       allow read, write: if false;

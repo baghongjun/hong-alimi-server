@@ -140,13 +140,12 @@ def kma_warnings(service_key, stn_id):
 WARNING_AREA_KEYWORDS = ("신안", "전남북부서해앞바다", "서해남부")
 
 
-def kma_warning_status(service_key, keywords=WARNING_AREA_KEYWORDS):
-    """기상청 '특보 현황'(getPwnStatus): 지금 발효 중인 특보 중 양식장 구역에 걸린 것만.
+_PWN_CACHE = {}
 
-    반환: ["풍랑주의보 · 전남북부서해앞바다", ...]  (없으면 [])
-    응답의 발효현황 글(t6 등)은 'o 강풍주의보 : 전라남도(신안, 목포...), ...' 형태라 줄 단위로 거른다.
-    """
-    import re
+
+def _pwn_texts(service_key):
+    if service_key in _PWN_CACHE:
+        return _PWN_CACHE[service_key]
     r = _session.get(
         "https://apis.data.go.kr/1360000/WthrWrnInfoService/getPwnStatus",
         params={"serviceKey": service_key, "pageNo": 1, "numOfRows": 10, "dataType": "JSON"},
@@ -156,20 +155,32 @@ def kma_warning_status(service_key, keywords=WARNING_AREA_KEYWORDS):
     body = r.json()["response"]
     code = body["header"]["resultCode"]
     if code == "03":
-        return []
-    if code != "00":
+        texts = []
+    elif code != "00":
         raise RuntimeError(f"특보현황 오류: {body['header']}")
-    items = body["body"]["items"]["item"]
-    if isinstance(items, dict):
-        items = [items]
-    # 발효현황 글: t6가 기본, 이름이 다르면 '주의보/경보'가 들어간 글을 찾는다
-    texts = []
-    for it in items:
-        t = it.get("t6")
-        if not t:
-            t = " ".join(str(v) for v in it.values() if isinstance(v, str) and ("주의보" in v or "경보" in v))
-        if t:
-            texts.append(t)
+    else:
+        items = body["body"]["items"]["item"]
+        if isinstance(items, dict):
+            items = [items]
+        texts = []
+        for it in items:
+            t = it.get("t6")
+            if not t:
+                t = " ".join(str(v) for v in it.values() if isinstance(v, str) and ("주의보" in v or "경보" in v))
+            if t:
+                texts.append(t)
+    _PWN_CACHE[service_key] = texts
+    return texts
+
+
+def kma_warning_status(service_key, keywords=WARNING_AREA_KEYWORDS):
+    """기상청 '특보 현황'(getPwnStatus): 지금 발효 중인 특보 중 양식장 구역에 걸린 것만.
+
+    반환: ["풍랑주의보 · 전남북부서해앞바다", ...]  (없으면 [])
+    응답의 발효현황 글(t6 등)은 'o 강풍주의보 : 전라남도(신안, 목포...), ...' 형태라 줄 단위로 거른다.
+    """
+    import re
+    texts = _pwn_texts(service_key)
     out = []
     for text in texts:
         # 'o 풍랑주의보 : ...' 단위로 나누기

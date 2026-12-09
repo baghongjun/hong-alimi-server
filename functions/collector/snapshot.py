@@ -24,10 +24,12 @@ def _daily_mean(times, values):
     return {d: round(sum(v) / len(v), 1) for d, v in sorted(g.items())}
 
 
-def build_snapshot(site_id):
-    site = SITES[site_id]
+def build_snapshot(site_id, site=None):
+    """site를 주면 그 정보로(앱에서 추가한 양식장), 없으면 config.SITES에서 찾는다."""
+    site = site or SITES[site_id]
     now = datetime.now(KST)
-    snap = {"site": site_id, "name": site["name"], "updated_at": now.isoformat(timespec="minutes"),
+    snap = {"site": site_id, "name": site["name"],
+            "stations": {"tide": site.get("tide_station_name", ""), "water": site.get("wq_station_name", "")}, "updated_at": now.isoformat(timespec="minutes"),
             "weather": {}, "sea": {}, "warnings": None, "water": {}, "risks": [], "errors": []}
 
     # 1) 날씨 (Open-Meteo, 키 없음)
@@ -76,21 +78,22 @@ def build_snapshot(site_id):
         except Exception as e:
             snap["errors"].append(f"기상청 단기예보: {e}")
         try:
-            snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY)
+            kw = site.get("warning_keywords") or fetchers.WARNING_AREA_KEYWORDS
+            snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY, tuple(kw))
         except Exception as e:
             snap["errors"].append(f"기상특보: {e}")
         try:
-            if site["tide_station"]:
+            if site.get("tide_station"):
                 snap["sea"]["tide_today"] = fetchers.tide_forecast(DATA_GO_KR_KEY, site["tide_station"])
         except Exception as e:
             snap["errors"].append(f"조석예보: {e}")
         try:
-            if site["wq_sensor_station"]:
+            if site.get("wq_sensor_station"):
                 rows = fetchers.water_quality_sensor(DATA_GO_KR_KEY, site["wq_sensor_station"])
                 if rows:
                     snap["water"] = rows[-1]          # 가장 최근 측정값
             else:
-                snap["errors"].append("수질 정점코드 없음: python find_station.py 로 찾아서 config에 넣기")
+                snap["water"] = {"note": "근처(25km 안)에 수질자동측정소가 없어요"}
         except Exception as e:
             snap["errors"].append(f"수질 센서자료: {e}")
     else:
