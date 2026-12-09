@@ -175,14 +175,9 @@ SENSOR_FIELDS = {
 }
 
 
-def water_quality_sensor(service_key, station_code="", rows=100):
-    """실시간 해양수질자동측정망 센서자료: 수온·염분·총질소·총인·질산질소·COD·DO·pH.
-
-    명세: apis.data.go.kr/1192000/OceanWemoSnsrRtmInfoService/OceanWemoSeaWaterRtmSnsrInfo
-    station_code를 비우면 모든 정점의 최근 자료가 온다 (정점코드 찾을 때 사용).
-    """
+def _wq_page(service_key, page, rows, station_code):
     import xml.etree.ElementTree as ET
-    params = {"serviceKey": service_key, "pageNo": 1, "numOfRows": rows, "_type": "xml"}
+    params = {"serviceKey": service_key, "pageNo": page, "numOfRows": rows, "_type": "xml"}
     if station_code:
         params["oc_wq_snsr_sta_cd"] = station_code
     r = _session.get(
@@ -194,8 +189,27 @@ def water_quality_sensor(service_key, station_code="", rows=100):
     code = root.findtext(".//resultCode")
     if code not in (None, "00", "0"):
         raise RuntimeError(f"수질 센서자료 오류: {code} {root.findtext('.//resultMsg')}")
+    total = int(root.findtext(".//totalCount") or 0)
+    return root, total
+
+
+def water_quality_sensor(service_key, station_code="", rows=100):
+    """실시간 해양수질자동측정망 센서자료: 수온·염분·총질소·총인·질산질소·COD·DO·pH.
+
+    명세: apis.data.go.kr/1192000/OceanWemoSnsrRtmInfoService/OceanWemoSeaWaterRtmSnsrInfo
+    이 API는 오래된 자료부터 보내므로, 전체 건수를 확인한 뒤 '마지막 페이지'(최신 자료)를 받는다.
+    """
+    root, total = _wq_page(service_key, 1, 1, station_code)
+    last = max(1, -(-total // rows))
+    root, _ = _wq_page(service_key, last, rows, station_code)
+    if last > 1 and total % rows and total % rows < rows // 2:
+        # 마지막 페이지가 너무 짧으면 바로 앞 페이지도 받아 최신 자료를 넉넉히 확보
+        prev, _ = _wq_page(service_key, last - 1, rows, station_code)
+        items = list(prev.iter("item")) + list(root.iter("item"))
+    else:
+        items = list(root.iter("item"))
     out = []
-    for it in root.iter("item"):
+    for it in items:
         row = {}
         for src, dst in SENSOR_FIELDS.items():
             v = it.findtext(src)
@@ -205,5 +219,6 @@ def water_quality_sensor(service_key, station_code="", rows=100):
                 except ValueError:
                     row[dst] = v
         out.append(row)
+    water_quality_sensor.total = total
     out.sort(key=lambda x: x.get("time", ""))
     return out
