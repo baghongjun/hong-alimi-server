@@ -143,7 +143,8 @@ WARNING_AREA_KEYWORDS = ("신안", "전남북부서해앞바다", "서해남부"
 _PWN_CACHE = {}
 
 
-def _pwn_texts(service_key):
+def _pwn_items(service_key):
+    """특보 현황 원문(발효 t6, 예비 t7, 발표시각 tmFc). 한 번 실행에 한 번만 부른다."""
     if service_key in _PWN_CACHE:
         return _PWN_CACHE[service_key]
     r = _session.get(
@@ -155,50 +156,75 @@ def _pwn_texts(service_key):
     body = r.json()["response"]
     code = body["header"]["resultCode"]
     if code == "03":
-        texts = []
+        items = []
     elif code != "00":
         raise RuntimeError(f"특보현황 오류: {body['header']}")
     else:
         items = body["body"]["items"]["item"]
         if isinstance(items, dict):
             items = [items]
-        texts = []
-        for it in items:
-            t = it.get("t6")
-            if not t:
-                t = " ".join(str(v) for v in it.values() if isinstance(v, str) and ("주의보" in v or "경보" in v))
-            if t:
-                texts.append(t)
-    _PWN_CACHE[service_key] = texts
-    return texts
+    _PWN_CACHE[service_key] = items
+    return items
+
+
+def _issued(tm):
+    t = str(tm or "")
+    return f"{t[4:6]}월 {t[6:8]}일 {t[8:10]}:{t[10:12]}" if len(t) >= 12 else ""
+
+
+def _split_warnings(text):
+    """'o 풍랑주의보 : 전남북부서해앞바다, ...' → [(이름, 구역글)]"""
+    import re
+    out = []
+    for chunk in re.split(r"(?:^|\n|\r)\s*o\s+", text or ""):
+        chunk = chunk.strip()
+        if ":" not in chunk:
+            continue
+        name, areas = chunk.split(":", 1)
+        name = name.strip()
+        if "주의보" in name or "경보" in name:
+            out.append((name, " ".join(areas.split())))
+    return out
+
+
+def _priority(w):
+    # 예비특보는 뒤로, 그 안에서 풍랑 먼저, 경보가 주의보보다 먼저
+    return (w["preliminary"], 0 if w["kind"] == "풍랑" else 1, 0 if w["level"] == "경보" else 1, w["name"])
 
 
 def kma_warning_status(service_key, keywords=WARNING_AREA_KEYWORDS):
-    """기상청 '특보 현황'(getPwnStatus): 지금 발효 중인 특보 중 양식장 구역에 걸린 것만.
+    """기상청 '특보 현황'(getPwnStatus) 중 양식장 구역에 걸린 것만, 풍랑을 맨 앞으로.
 
-    반환: ["풍랑주의보 · 전남북부서해앞바다", ...]  (없으면 [])
-    응답의 발효현황 글(t6 등)은 'o 강풍주의보 : 전라남도(신안, 목포...), ...' 형태라 줄 단위로 거른다.
+    반환: [{"name": "풍랑주의보", "kind": "풍랑", "level": "주의보", "preliminary": False,
+            "areas": "전남북부서해앞바다", "all_areas": "...", "issued": "12월 10일 01:00"}, ...]
     """
-    import re
-    texts = _pwn_texts(service_key)
-    out = []
-    for text in texts:
-        # 'o 풍랑주의보 : ...' 단위로 나누기
-        for chunk in re.split(r"(?:^|\n|\r)\s*o\s+", text):
-            chunk = chunk.strip()
-            if ":" not in chunk:
-                continue
-            name, areas = chunk.split(":", 1)
-            name = name.strip()
-            if not ("주의보" in name or "경보" in name):
-                continue
-            hit = [k for k in keywords if k in areas]
-            if hit:
-                label = f"{name} · {'·'.join(hit)}"
-                if label not in out:
-                    out.append(label)
+    out, seen = [], set()
+    for it in _pwn_items(service_key):
+        texts = [(it.get("t6"), False), (it.get("t7"), True)]
+        if not it.get("t6") and not it.get("t7"):
+            joined = " ".join(str(v) for v in it.values() if isinstance(v, str) and ("주의보" in v or "경보" in v))
+            texts = [(joined, False)]
+        for text, prelim in texts:
+            for name, areas in _split_warnings(text):
+                hit = [k for k in keywords if k in areas]
+                if not hit:
+                    continue
+                key = (name, prelim)
+                if key in seen:
+                    continue
+                seen.add(key)
+                level = "경보" if name.endswith("경보") else "주의보"
+                out.append({
+                    "name": ("예비 " if prelim else "") + name,
+                    "kind": name.replace("경보", "").replace("주의보", "").strip(),
+                    "level": level,
+                    "preliminary": prelim,
+                    "areas": "·".join(hit),
+                    "all_areas": areas[:300],
+                    "issued": _issued(it.get("tmFc")),
+                })
+    out.sort(key=_priority)
     return out
-
 
 # ---------------------------------------------------------------- 국립해양조사원 조석예보 (키 필요)
 
