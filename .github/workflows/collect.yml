@@ -2,7 +2,7 @@ name: collect
 
 on:
   schedule:
-    - cron: "7 * * * *"   # 매시 7분(UTC 기준이지만 매시간이라 상관없음)
+    - cron:  "*/10 * * * *"   # 매시 7분(UTC 기준이지만 매시간이라 상관없음)
   workflow_dispatch: {}    # Actions 탭에서 수동 실행 버튼
 
 jobs:
