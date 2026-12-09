@@ -18,7 +18,7 @@ SITES = {
         "kma_warning_stn": "156",
         # 아래 코드는 각 API 명세의 정점 목록에서 찾아 채운다.
         "tide_station": "DT_0007",   # 국립해양조사원 목포 조위관측소
-        "wq_sensor_station": "",     # 수질자동측정망 영산목포 정점코드: find_station.py 로 찾아서 넣기
+        "wq_sensor_station": "NEP2002",     # 수질자동측정망 영산목포 정점코드: find_station.py 로 찾아서 넣기
     },
 }
 
