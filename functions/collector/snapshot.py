@@ -76,7 +76,7 @@ def build_snapshot(site_id):
         except Exception as e:
             snap["errors"].append(f"기상청 단기예보: {e}")
         try:
-            snap["warnings"] = fetchers.kma_warnings(DATA_GO_KR_KEY, site["kma_warning_stn"])
+            snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY)
         except Exception as e:
             snap["errors"].append(f"기상특보: {e}")
         try:

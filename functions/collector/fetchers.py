@@ -136,6 +136,59 @@ def kma_warnings(service_key, stn_id):
     return body["body"]["items"]["item"]
 
 
+# 신안 양식장에 해당하는 특보 구역 이름 (육상: 신안 / 바다: 전남북부서해앞바다·서해남부)
+WARNING_AREA_KEYWORDS = ("신안", "전남북부서해앞바다", "서해남부")
+
+
+def kma_warning_status(service_key, keywords=WARNING_AREA_KEYWORDS):
+    """기상청 '특보 현황'(getPwnStatus): 지금 발효 중인 특보 중 양식장 구역에 걸린 것만.
+
+    반환: ["풍랑주의보 · 전남북부서해앞바다", ...]  (없으면 [])
+    응답의 발효현황 글(t6 등)은 'o 강풍주의보 : 전라남도(신안, 목포...), ...' 형태라 줄 단위로 거른다.
+    """
+    import re
+    r = _session.get(
+        "https://apis.data.go.kr/1360000/WthrWrnInfoService/getPwnStatus",
+        params={"serviceKey": service_key, "pageNo": 1, "numOfRows": 10, "dataType": "JSON"},
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    body = r.json()["response"]
+    code = body["header"]["resultCode"]
+    if code == "03":
+        return []
+    if code != "00":
+        raise RuntimeError(f"특보현황 오류: {body['header']}")
+    items = body["body"]["items"]["item"]
+    if isinstance(items, dict):
+        items = [items]
+    # 발효현황 글: t6가 기본, 이름이 다르면 '주의보/경보'가 들어간 글을 찾는다
+    texts = []
+    for it in items:
+        t = it.get("t6")
+        if not t:
+            t = " ".join(str(v) for v in it.values() if isinstance(v, str) and ("주의보" in v or "경보" in v))
+        if t:
+            texts.append(t)
+    out = []
+    for text in texts:
+        # 'o 풍랑주의보 : ...' 단위로 나누기
+        for chunk in re.split(r"(?:^|\n|\r)\s*o\s+", text):
+            chunk = chunk.strip()
+            if ":" not in chunk:
+                continue
+            name, areas = chunk.split(":", 1)
+            name = name.strip()
+            if not ("주의보" in name or "경보" in name):
+                continue
+            hit = [k for k in keywords if k in areas]
+            if hit:
+                label = f"{name} · {'·'.join(hit)}"
+                if label not in out:
+                    out.append(label)
+    return out
+
+
 # ---------------------------------------------------------------- 국립해양조사원 조석예보 (키 필요)
 
 def tide_forecast(service_key, obs_code, date=None):
@@ -213,7 +266,7 @@ def water_quality_sensor(service_key, station_code="", rows=100):
         row = {}
         for src, dst in SENSOR_FIELDS.items():
             v = it.findtext(src)
-            if v not in (None, "",  "-99", "-99.0"):
+            if v not in (None, "", "-99", "-99.0"):
                 try:
                     row[dst] = float(v) if dst not in ("station", "time") else v
                 except ValueError:
