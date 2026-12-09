@@ -5,9 +5,12 @@ service cloud.firestore {
     match /snapshots/{site} {
       allow read: if true;
       allow write: if false;
+      // 앱에서 양식장을 지운 뒤에만 스냅샷 삭제 허용 (sites 문서가 이미 없을 때)
+      allow delete: if !exists(/databases/$(database)/documents/sites/$(site));
     }
-    // 앱에서 추가한 양식장: 읽기 누구나, 추가만 허용(이름·좌표 검사), 수정·삭제는 막음
+    // 앱에서 추가한 양식장: 읽기 누구나, 추가·삭제 허용(추가는 이름·좌표 검사), 수정은 막음
     match /sites/{site} {
+      allow delete: if site != 'songgong';
       allow read: if true;
       allow create: if request.resource.data.keys().hasOnly(['name', 'lat', 'lon', 'created_at'])
         && request.resource.data.name is string
@@ -17,7 +20,7 @@ service cloud.firestore {
         && request.resource.data.lon is number
         && request.resource.data.lat > 32.5 && request.resource.data.lat < 39
         && request.resource.data.lon > 124 && request.resource.data.lon < 132;
-      allow update, delete: if false;
+      allow update: if false;
     }
     match /{document=**} {
       allow read, write: if false;

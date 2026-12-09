@@ -24,7 +24,7 @@ def _daily_mean(times, values):
     return {d: round(sum(v) / len(v), 1) for d, v in sorted(g.items())}
 
 
-def build_snapshot(site_id, site=None):
+def build_snapshot(site_id, site=None, prev=None):
     """site를 주면 그 정보로(앱에서 추가한 양식장), 없으면 config.SITES에서 찾는다."""
     site = site or SITES[site_id]
     now = datetime.now(KST)
@@ -82,18 +82,26 @@ def build_snapshot(site_id, site=None):
             snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY, tuple(kw))
         except Exception as e:
             snap["errors"].append(f"기상특보: {e}")
+        # 물때는 하루치 예보라, 오늘 이미 받아 둔 값이 있으면 다시 요청하지 않는다
+        prev_tide = ((prev or {}).get("sea") or {}).get("tide_today") or []
+        today = now.strftime("%Y-%m-%d")
+        same_day = prev_tide and all(str(t.get("time", "")).startswith(today) for t in prev_tide) \
+            and (prev or {}).get("tide_station") == site.get("tide_station")
         try:
-            if site.get("tide_station"):
+            if same_day:
+                snap["sea"]["tide_today"] = prev_tide
+            elif site.get("tide_station"):
                 snap["sea"]["tide_today"] = fetchers.tide_forecast(DATA_GO_KR_KEY, site["tide_station"])
         except Exception as e:
             snap["errors"].append(f"조석예보: {e}")
+        snap["tide_station"] = site.get("tide_station", "")
         try:
             if site.get("wq_sensor_station"):
                 rows = fetchers.water_quality_sensor(DATA_GO_KR_KEY, site["wq_sensor_station"])
                 if rows:
                     snap["water"] = rows[-1]          # 가장 최근 측정값
             else:
-                snap["water"] = {"note": "근처(25km 안)에 수질자동측정소가 없어요"}
+                snap["water"] = {"note": "연결된 수질자동측정소가 없어요"}
         except Exception as e:
             snap["errors"].append(f"수질 센서자료: {e}")
     else:
