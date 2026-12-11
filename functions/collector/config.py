@@ -16,6 +16,7 @@ SITES = {
         "lon": 126.33,
         # 기상청 특보 발표관서 (광주지방기상청)
         "kma_warning_stn": "156",
+        "warning_zone_name": "전남북부서해앞바다",   # 이 양식장이 속한 특보 구역 (확인된 값이라 exact)
         # 아래 코드는 각 API 명세의 정점 목록에서 찾아 채운다.
         "tide_station": "DT_0007",   # 국립해양조사원 목포 조위관측소
         "wq_sensor_station": "NEP2002",     # 수질자동측정망 영산목포 정점코드: find_station.py 로 찾아서 넣기
@@ -29,5 +30,9 @@ RULES = {
     "red_rot_rain_3d": 30.0,     # 붉은갯병: 최근 3일 비(mm) 이 값 이상
     "red_rot_salinity": 28.0,    # 붉은갯병: 염분 이 값 미만
     "yellowing_no3": 0.1,        # 황백화: 질산질소(mg/L) 이 값 미만
+    "storm_watch_wave": 3.0,     # 풍랑 예상(주의보급): 파고(m) 이 값 이상, 또는
+    "storm_watch_wind": 14.0,    #   풍속(m/s) 이 값 이상이 3시간 이상
+    "storm_warning_wave": 5.0,   # 풍랑 예상(경보급): 파고(m) 이 값 이상, 또는
+    "storm_warning_wind": 21.0,  #   풍속(m/s) 이 값 이상이 3시간 이상
     "wind_caution": 10.0,        # 출항 주의: 풍속(m/s) 이 값 이상 (임시값, 어민 의견으로 조정)
 }

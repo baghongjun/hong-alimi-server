@@ -3,11 +3,12 @@
 API 하나가 실패해도 나머지는 계속 채우고, 실패한 항목은 errors에 남긴다.
 """
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from . import fetchers
+from . import fetchers, mulddae
 from .config import RULES, SITES, get_key
 from .fetchers import KST
+from .stations import TIDE_STATIONS, WQ_STATIONS, distance_km
 
 DIRS = ["북", "북동", "동", "남동", "남", "남서", "서", "북서"]
 
@@ -24,18 +25,73 @@ def _daily_mean(times, values):
     return {d: round(sum(v) / len(v), 1) for d, v in sorted(g.items())}
 
 
+def _station(site, code_key, table, fallback_name):
+    """이 양식장이 쓰는 관측소의 이름과 양식장까지의 거리(km). 앱은 이걸 그대로 보여 준다."""
+    code = site.get(code_key)
+    for c, name, la, lo in table:
+        if c == code:
+            return {"name": name, "distance_km": round(distance_km(site["lat"], site["lon"], la, lo), 1)}
+    # 이름만 아는 경우 ("목포 (12.3km)" 같은 글자)
+    return {"name": fallback_name or "", "distance_km": None}
+
+
+def _warning_zone(site):
+    """특보 구역 이름. 지점 설정에 구역을 직접 적어 두었으면 exact=True,
+    위치로 짐작한 구역이면 exact=False (앱이 '구역 확인 필요'를 띄운다)."""
+    if site.get("warning_zone_name"):
+        return {"name": site["warning_zone_name"], "exact": True}
+    kws = site.get("warning_keywords") or fetchers.WARNING_AREA_KEYWORDS
+    return {"name": "·".join(kws), "exact": False}
+
+
+def _forecast_daily(wind_h, wave_h, start, days=5):
+    """날짜별 최대 파고·최대 바람과 풍랑 예상. 기준은 기상청 풍랑특보 기준을 따른 참고용(공식 특보 아님).
+    풍랑주의보급: 풍속 14m/s 이상 3시간 이상 또는 파고 3m 이상 / 경보급: 21m/s 3시간 이상 또는 5m 이상."""
+    def by_day(h):
+        g = defaultdict(list)
+        for t, v in zip(h["time"], h[h["_key"]]):
+            if v is not None:
+                g[t[:10]].append(v)
+        return g
+    winds = by_day(wind_h) if wind_h else {}
+    waves = by_day(wave_h) if wave_h else {}
+    out = {}
+    for i in range(days):
+        d = (start + timedelta(days=i)).strftime("%Y-%m-%d")
+        ws, wv = winds.get(d, []), waves.get(d, [])
+        if not ws and not wv:
+            continue
+        wind_max = round(max(ws), 1) if ws else None
+        wave_max = round(max(wv), 1) if wv else None
+        storm = ""
+        if (wave_max is not None and wave_max >= RULES["storm_warning_wave"]) or \
+                sum(1 for x in ws if x >= RULES["storm_warning_wind"]) >= 3:
+            storm = "경보"
+        elif (wave_max is not None and wave_max >= RULES["storm_watch_wave"]) or \
+                sum(1 for x in ws if x >= RULES["storm_watch_wind"]) >= 3:
+            storm = "주의보"
+        out[d] = {"wave_max": wave_max, "wind_max": wind_max, "storm": storm}
+    return out
+
+
 def build_snapshot(site_id, site=None, prev=None):
     """site를 주면 그 정보로(앱에서 추가한 양식장), 없으면 config.SITES에서 찾는다."""
     site = site or SITES[site_id]
     now = datetime.now(KST)
     snap = {"site": site_id, "name": site["name"],
-            "stations": {"tide": site.get("tide_station_name", ""), "water": site.get("wq_station_name", "")}, "updated_at": now.isoformat(timespec="minutes"),
+            "stations": {"tide": _station(site, "tide_station", TIDE_STATIONS, site.get("tide_station_name", "")),
+                         "water": _station(site, "wq_sensor_station", WQ_STATIONS, site.get("wq_station_name", ""))},
+            "warning_zone": _warning_zone(site),
+            "season": {"gim": now.month >= 10 or now.month <= 4},   # 김 양식철 (10~4월)
+            "updated_at": now.isoformat(timespec="minutes"),
             "weather": {}, "sea": {}, "warnings": None, "water": {}, "risks": [], "errors": []}
 
+    wind_h = wave_h = None
     # 1) 날씨 (Open-Meteo, 키 없음)
     try:
         w = fetchers.open_meteo_weather(site["lat"], site["lon"])
         h = w["hourly"]
+        wind_h = {"time": h["time"], "ws": h["wind_speed_10m"], "_key": "ws"}
         idx = max(i for i, t in enumerate(h["time"]) if t <= now.strftime("%Y-%m-%dT%H:00"))
         today = now.strftime("%Y-%m-%d")
         daily = dict(zip(w["daily"]["time"], w["daily"]["precipitation_sum"]))
@@ -60,6 +116,7 @@ def build_snapshot(site_id, site=None, prev=None):
         m = fetchers.open_meteo_marine(site["lat"], site["lon"])
         h = m["hourly"]
         sst = _daily_mean(h["time"], h["sea_surface_temperature"])
+        wave_h = {"time": h["time"], "wv": h["wave_height"], "_key": "wv"}
         wave = {t[11:16]: v for t, v in zip(h["time"], h["wave_height"]) if t.startswith(now.strftime("%Y-%m-%d"))}
         snap["sea"] = {
             "sst_daily": sst,                         # 날짜 → 일평균 수온 (모델)
@@ -68,6 +125,10 @@ def build_snapshot(site_id, site=None, prev=None):
         }
     except Exception as e:
         snap["errors"].append(f"바다: {e}")
+    try:
+        snap.setdefault("sea", {})["forecast_daily"] = _forecast_daily(wind_h, wave_h, now.date())
+    except Exception as e:
+        snap["errors"].append(f"5일 풍랑 예상: {e}")
 
     # 3) 기상청 (키가 있을 때만)
     DATA_GO_KR_KEY = get_key()
@@ -95,6 +156,23 @@ def build_snapshot(site_id, site=None, prev=None):
         except Exception as e:
             snap["errors"].append(f"조석예보: {e}")
         snap["tide_station"] = site.get("tide_station", "")
+        # 7일 물때: 이미 받아 둔 날은 다시 받지 않고, 비어 있는 날만 채운다 (보통 하루 1번 호출)
+        if site.get("tide_station"):
+            old = (((prev or {}).get("sea") or {}).get("tide_week") or {}) \
+                if (prev or {}).get("tide_station") == site.get("tide_station") else {}
+            week = {d: rows for d, rows in old.items() if d >= today and rows}
+            if snap["sea"].get("tide_today"):
+                week[today] = snap["sea"]["tide_today"]
+            for i in range(7):
+                d = (now.date() + timedelta(days=i)).strftime("%Y-%m-%d")
+                if d in week:
+                    continue
+                try:
+                    week[d] = fetchers.tide_forecast(DATA_GO_KR_KEY, site["tide_station"], d.replace("-", ""))
+                except Exception as e:
+                    snap["errors"].append(f"7일 물때({d}): {e}")
+                    break
+            snap.setdefault("sea", {})["tide_week"] = dict(sorted(week.items()))
         try:
             if site.get("wq_sensor_station"):
                 rows = fetchers.water_quality_sensor(DATA_GO_KR_KEY, site["wq_sensor_station"])
@@ -106,6 +184,12 @@ def build_snapshot(site_id, site=None, prev=None):
             snap["errors"].append(f"수질 센서자료: {e}")
     else:
         snap["errors"].append("공공데이터포털 키 없음: 기상청·조석·수질은 건너뜀")
+
+    # 물때 이름(9물·조금): 음력 날짜로 계산하므로 API 키가 없어도 채운다
+    try:
+        snap.setdefault("sea", {})["mulddae_week"] = mulddae.mulddae_week(now.date())
+    except Exception as e:
+        snap["errors"].append(f"물때 이름: {e}")
 
     snap["risks"] = judge_risks(snap)
     return snap

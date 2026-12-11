@@ -45,8 +45,9 @@ def main() -> int:
         jobs.append((doc.id, site))
 
     for site_id, site in jobs:
-        snap = build_snapshot(site_id, site)
         ref = db.collection("snapshots").document(site_id)
+        prev = ref.get().to_dict()              # 어제 받아 둔 물때 등을 다시 받지 않으려고
+        snap = build_snapshot(site_id, site, prev)
         ref.set(snap)
         ref.collection("history").document(snap["updated_at"]).set(snap)
         print(f"[{site_id}] {snap['name']} 저장 완료 {snap['updated_at']} · 오류 {len(snap.get('errors', []))}건")
