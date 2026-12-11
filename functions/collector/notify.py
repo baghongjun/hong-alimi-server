@@ -25,8 +25,12 @@ def current_events(snap):
     ev = {}
     for w in snap.get("warnings") or []:
         name = w.get("name") or "기상특보"
-        body = "·".join(x for x in (w.get("areas"), f"{w['issued']} 발표" if w.get("issued") else "") if x)
-        ev[f"warning:{name}"] = {"kind": "warning", "title": f"{site} {name}", "body": body or "기상청 발표"}
+        parts = [a for a in (w.get("areas") or "").split("·") if a]
+        sea = [a for a in parts if a.endswith(("앞바다", "먼바다"))]
+        where = "·".join(sea or parts)               # 예: 전남중부서해앞바다
+        title = f"{where} {name}" if where else name
+        body = " · ".join(x for x in (site, f"{w['issued']} 발표" if w.get("issued") else "") if x)
+        ev[f"warning:{name}"] = {"kind": "warning", "title": title, "body": body or "기상청 발표"}
     fd = ((snap.get("sea") or {}).get("forecast_daily")) or {}
     for d in sorted(fd):
         e = fd[d] or {}
