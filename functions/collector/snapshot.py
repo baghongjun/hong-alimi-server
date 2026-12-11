@@ -197,7 +197,10 @@ def _apply_sea_obs(snap, obs, site):
         if o.get("gust") is not None:
             w["wind_gust"] = o["gust"]
         w["wind_source"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
-    # 수온: 측정소 실측이 없을 때만 부이·조위관측소 실측으로 채운다
+
+
+def _apply_sea_sst(snap, obs, site):
+    """수질측정소 수온이 없을 때만 부이·조위관측소 실측 수온으로 채운다 (수질 값을 읽은 뒤에 불러야 한다)."""
     q = snap.setdefault("water", {})
     if q.get("water_temp") is None:
         near = sea_obs.nearest(obs, site["lat"], site["lon"], "tw", sea_obs.SST_MAX_KM)
@@ -397,6 +400,12 @@ def build_snapshot(site_id, site=None, prev=None):
                 snap["water"] = {"note": "연결된 수질자동측정소가 없어요"}
         except Exception as e:
             snap["errors"].append(f"수질 센서자료: {e}")
+        # 수질측정소 수온이 비었으면 바다 실측(부이·조위관측소) 수온으로 채운다
+        if sea_obs.get_key():
+            try:
+                _apply_sea_sst(snap, sea_obs.fetch_all(sea_obs.get_key(), now), site)
+            except Exception as e:
+                snap["errors"].append(f"해양 수온: {e}")
         # 조류(유향·유속): 가장 가까운 예보지점. 하루치라 오늘 받아 둔 값이 있으면 다시 받지 않는다
         try:
             near = current.nearest(site["lat"], site["lon"])
