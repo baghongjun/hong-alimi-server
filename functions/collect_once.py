@@ -13,7 +13,7 @@ import sys
 import firebase_admin
 from firebase_admin import credentials, firestore, messaging
 
-from collector.config import SITES
+from collector.config import SITE_OVERRIDES, SITES
 from collector.fetchers import _session
 from collector import notify
 from collector.snapshot import build_snapshot
@@ -43,6 +43,7 @@ def main() -> int:
             county = county_name(lat, lon, _session)
             doc.reference.update({"county": county})
         site = site_from_location(str(d.get("name") or "내 양식장")[:30], lat, lon, county)
+        site.update(SITE_OVERRIDES.get(doc.id, {}))
         jobs.append((doc.id, site))
 
     for site_id, site in jobs:
