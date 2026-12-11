@@ -409,6 +409,10 @@ def build_snapshot(site_id, site=None, prev=None):
                     _apply_sea_table(snap, tbl)
             except Exception as e:
                 snap["errors"].append(f"기상청 해상예보: {e}")
+        # '오늘 바람·파고' 칸은 해상예보로 맞춘 값만 보여 준다. 못 맞췄으면 육지 격자·모델 값을 지워 칸을 숨긴다
+        if snap.get("weather", {}).get("hourly_source") != "기상청 해상예보":
+            snap.get("weather", {}).pop("hourly_today", None)
+            snap.get("sea", {}).pop("wave_today", None)
         try:
             kw = site.get("warning_keywords") or fetchers.WARNING_AREA_KEYWORDS
             snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY, tuple(kw))
