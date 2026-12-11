@@ -16,6 +16,7 @@ from firebase_admin import credentials, firestore, messaging
 from collector.config import SITE_OVERRIDES, SITES
 from collector.fetchers import _session
 from collector import notify
+from collector.sea_zones import apply_zone
 from collector.snapshot import build_snapshot
 from collector.stations import county_name, site_from_location
 
@@ -43,6 +44,7 @@ def main() -> int:
             county = county_name(lat, lon, _session)
             doc.reference.update({"county": county})
         site = site_from_location(str(d.get("name") or "내 양식장")[:30], lat, lon, county)
+        apply_zone(site, d.get("warning_zone"), county)   # 사용자가 확인한 구역
         site.update(SITE_OVERRIDES.get(doc.id, {}))
         jobs.append((doc.id, site))
 
