@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import aws, current, fetchers, mulddae, sea_table
+from . import aws, current, fetchers, mulddae, sea_obs, sea_table
 from .config import RULES, SITES, get_key
 from .fetchers import KST
 from .stations import TIDE_STATIONS, WQ_STATIONS, distance_km
@@ -181,6 +181,33 @@ def _apply_aws(snap, st, km, obs):
         w["aws"] = {"id": st["id"], "name": st["name"], "km": round(km, 1), "time": obs["time"]}
 
 
+_SEA_OBS_TYPE = {"B": "해양기상부이", "C": "파고부이", "L": "등표", "F": "연안방재", "N": "조위관측소", "J": "기상1호"}
+
+
+def _apply_sea_obs(snap, obs, site):
+    """바다 위 실측(부이·등표)으로 바람을, 수질측정소 수온이 없으면 수온을 채운다."""
+    w = snap.setdefault("weather", {})
+    # 바다 바람: 가까운 해양기상부이·등표가 있으면 육지 AWS 대신 쓴다 (조위관측소는 항구라 제외)
+    near = sea_obs.nearest(obs, site["lat"], site["lon"], "ws", sea_obs.WIND_MAX_KM, types=("B", "L"))
+    if near:
+        o, km = near
+        w["wind_speed"] = o["ws"]
+        if o.get("wd") is not None and o["ws"] > 0:
+            w["wind_dir"] = wind_dir_name(o["wd"])
+        if o.get("gust") is not None:
+            w["wind_gust"] = o["gust"]
+        w["wind_source"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
+    # 수온: 측정소 실측이 없을 때만 부이·조위관측소 실측으로 채운다
+    q = snap.setdefault("water", {})
+    if q.get("water_temp") is None:
+        near = sea_obs.nearest(obs, site["lat"], site["lon"], "tw", sea_obs.SST_MAX_KM)
+        if near:
+            o, km = near
+            q["water_temp"] = o["tw"]
+            q["time"] = f"{o['tm'][:4]}-{o['tm'][4:6]}-{o['tm'][6:8]} {o['time']}"
+            q["water_temp_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {km:.0f}km"
+
+
 def _apply_mid(snap, mid):
     """기상청 단기예보가 닿지 않는 날은 중기해상예보 파고로 덮는다. 풍속은 없으므로 비운다."""
     daily = snap.setdefault("sea", {}).setdefault("forecast_daily", {})
@@ -289,6 +316,12 @@ def build_snapshot(site_id, site=None, prev=None):
                     _apply_aws(snap, near_aws[0], near_aws[1], aws.fetch_latest(aws.get_key(), near_aws[0]["id"], now))
             except Exception as e:
                 snap["errors"].append(f"기상청 AWS 관측: {e}")
+        # 바다 위 실측(해양기상부이·등표·조위관측소): 바다 바람과 수온
+        if sea_obs.get_key():
+            try:
+                _apply_sea_obs(snap, sea_obs.fetch_all(sea_obs.get_key(), now), site)
+            except Exception as e:
+                snap["errors"].append(f"기상청 해양 관측: {e}")
         if site.get("mid_sea_reg"):
             try:
                 _apply_mid(snap, fetchers.kma_mid_sea(DATA_GO_KR_KEY, site["mid_sea_reg"], now))
