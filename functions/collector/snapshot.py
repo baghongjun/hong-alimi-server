@@ -321,6 +321,10 @@ def _apply_sea_table_today(snap, table):
         part = (am if k[:2] in ("06", "09", "12") else pm) or am or pm
         if part.get("wave"):
             wave[k] = part["wave"][1]
+    # 홈 '파고'는 지금 시간대(낮 12시 전이면 오전, 이후는 오후) 해상예보 값의 큰 쪽
+    cur = (am if int(snap["updated_at"][11:13]) < 12 else pm) or am or pm
+    if cur.get("wave"):
+        sea["wave_now"] = cur["wave"][1]
     if hourly or wave:
         w["hourly_source"] = sea["wave_source"] = "기상청 해상예보"
 
@@ -436,10 +440,10 @@ def build_snapshot(site_id, site=None, prev=None):
                     _apply_sea_table(snap, tbl)
             except Exception as e:
                 snap["errors"].append(f"기상청 해상예보: {e}")
-        # '오늘 바람·파고' 칸은 해상예보로 맞춘 값만 보여 준다. 못 맞췄으면 육지 격자·모델 값을 지워 칸을 숨긴다
+        # 시간대별 바람(앱에서 안 쓰는 칸)은 해상예보로 맞추지 못했으면 육지 격자 값을 남기지 않는다.
+        # 오늘 파고(wave_today)는 홈 파고에 쓰이므로 지우지 않는다.
         if snap.get("weather", {}).get("hourly_source") != "기상청 해상예보":
             snap.get("weather", {}).pop("hourly_today", None)
-            snap.get("sea", {}).pop("wave_today", None)
         try:
             kw = site.get("warning_keywords") or fetchers.WARNING_AREA_KEYWORDS
             snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY, tuple(kw))
