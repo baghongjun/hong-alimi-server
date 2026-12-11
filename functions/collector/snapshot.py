@@ -219,6 +219,33 @@ def _apply_sea_sst(snap, obs, site):
             q["water_temp_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {km:.0f}km"
 
 
+def _sst_age_h(q, now):
+    """수질 블록의 수온 측정 시각이 몇 시간 전인지. 값이나 시각이 이상하면 None."""
+    wt = q.get("water_temp")
+    if wt is None or not (-2 <= wt <= 35):
+        return None
+    try:
+        t = datetime.strptime(str(q.get("time"))[:16], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
+    except ValueError:
+        return None
+    return abs((now - t).total_seconds()) / 3600
+
+
+def _keep_prev_sst(snap, prev, now):
+    """이번 수집에서 실측 수온이 없거나 더 오래됐으면, 직전 스냅샷의 실측 수온(24시간 안)을 그대로 쓴다."""
+    q = snap.setdefault("water", {})
+    pq = (prev or {}).get("water") or {}
+    cur, old = _sst_age_h(q, now), _sst_age_h(pq, now)
+    if old is None or old > 24:
+        return
+    if cur is None or (cur > 6 and old < cur):
+        for k in ("water_temp", "time", "water_temp_src"):
+            if pq.get(k) is not None:
+                q[k] = pq[k]
+            else:
+                q.pop(k, None)
+
+
 def _calibrate_sst(snap, now):
     """오늘 실측 수온과 모델 수온의 차이를 모델 2주 전체에 더해 맞춘다 (미래 실측은 없으니 차이만큼 보정).
     실측이 없거나 6시간 넘었거나 차이가 6°를 넘으면(모델이 크게 다름) 보정하지 않는다."""
@@ -231,7 +258,7 @@ def _calibrate_sst(snap, now):
         return
     try:
         t = datetime.strptime(str(tm)[:16], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
-        if abs((now - t).total_seconds()) > 6 * 3600:
+        if abs((now - t).total_seconds()) > 24 * 3600:
             return
     except ValueError:
         return
@@ -466,6 +493,7 @@ def build_snapshot(site_id, site=None, prev=None):
                 _apply_sea_sst(snap, sea_obs.fetch_all(sea_obs.get_key(), now), site)
             except Exception as e:
                 snap["errors"].append(f"해양 수온: {e}")
+        _keep_prev_sst(snap, prev, now)  # 이번에 못 받았으면 직전 실측을 그대로 둔다 (예측값으로 되돌리지 않는다)
         _calibrate_sst(snap, now)       # 실측과 모델의 차이만큼 2주 수온을 맞춘다 (붉은갯병 판단도 이 값)
         # 조류(유향·유속): 가장 가까운 예보지점. 하루치라 오늘 받아 둔 값이 있으면 다시 받지 않는다
         try:

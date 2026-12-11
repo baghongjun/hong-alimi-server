@@ -5,6 +5,7 @@
 """
 import os
 import time
+from datetime import timedelta
 from math import isfinite
 
 import requests
@@ -52,25 +53,32 @@ def parse(text):
 
 def fetch_all(key, now):
     """지금 시각 직전 한 시간 안의 전국 해양 관측 (실행당 한 번)."""
-    tm = now.strftime("%Y%m%d%H%M")
-    ck = tm[:11]                    # 10분 안에서는 같은 요청 (실패도 기억해서 양식장마다 다시 기다리지 않는다)
+    # 관측은 :00·:30에 만들어지고, 막 만들어지는 중에 부르면 504가 난다 → 10분 전 기준 30분 단위로,
+    # 안 되면 그 30분 전 자료를 시도한다.
+    base = now - timedelta(minutes=10)
+    base = base.replace(minute=0 if base.minute < 30 else 30, second=0, microsecond=0)
+    tms = [base.strftime("%Y%m%d%H%M"), (base - timedelta(minutes=30)).strftime("%Y%m%d%H%M")]
+    ck = tms[0]                     # 같은 실행 안에서는 같은 요청 (실패도 기억해서 양식장마다 다시 기다리지 않는다)
     if ck not in _cache:
-        try:
-            last = None
-            for _ in range(3):      # 전체 지점이라 느리고 504가 잦다
+        last = None
+        for tm in tms:
+            for _ in range(2):      # 전체 지점이라 느리고 504가 잦다
                 try:
                     r = requests.get(URL, params={"tm": tm, "stn": 0, "help": 0, "authKey": key},
-                                     timeout=(5, 60))
+                                     timeout=(5, 45))
                     r.raise_for_status()
-                    _cache[ck] = parse(r.text)
-                    break
+                    parsed = parse(r.text)
+                    if parsed:
+                        _cache[ck] = parsed
+                        break
+                    last = ValueError("해양 관측 자료가 비어 있어요")
                 except requests.RequestException as e:
                     last = e
                     time.sleep(2)
-            else:
-                raise last
-        except Exception as e:
-            _cache[ck] = e
+            if ck in _cache:
+                break
+        if ck not in _cache:
+            _cache[ck] = last or ValueError("해양 관측을 받지 못했어요")
     if isinstance(_cache[ck], Exception):
         raise _cache[ck]
     return _cache[ck]
