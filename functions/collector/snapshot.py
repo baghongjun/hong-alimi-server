@@ -75,6 +75,74 @@ def _forecast_daily(wind_h, wave_h, start, days=5):
     return out
 
 
+def _f(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _storm_level(wave_max, winds):
+    """파고·바람 값으로 풍랑 예상 단계 (기준은 config.RULES, 공식 특보 아님)"""
+    if (wave_max is not None and wave_max >= RULES["storm_warning_wave"]) or \
+            sum(1 for x in winds if x >= RULES["storm_warning_wind"]) >= 2:
+        return "경보"
+    if (wave_max is not None and wave_max >= RULES["storm_watch_wave"]) or \
+            sum(1 for x in winds if x >= RULES["storm_watch_wind"]) >= 2:
+        return "주의보"
+    return ""
+
+
+def _apply_kma(snap, kma, now):
+    """기상청 단기예보 값으로 기온·바람·파고를 덮어쓴다 (Open-Meteo는 기상청 값이 없는 부분만 채운다)."""
+    rows = kma.get("by_time") or {}
+    if not rows:
+        return
+    keys = sorted(rows)
+    cur_key = now.strftime("%Y%m%d%H00")
+    # 지금 시각 이전의 가장 가까운 예보 시각 (없으면 첫 시각)
+    past = [k for k in keys if k <= cur_key]
+    cur = rows[past[-1] if past else keys[0]]
+    w = snap.setdefault("weather", {})
+    if _f(cur.get("TMP")) is not None:
+        w["temp"] = _f(cur["TMP"])
+    if _f(cur.get("WSD")) is not None:
+        w["wind_speed"] = _f(cur["WSD"])
+    if _f(cur.get("VEC")) is not None:
+        w["wind_dir"] = wind_dir_name(_f(cur["VEC"]))
+    today = now.strftime("%Y%m%d")
+    hourly = [{"time": f"{k[8:10]}:00", "wind_speed": _f(rows[k].get("WSD"))}
+              for k in keys if k.startswith(today) and k[8:10] in ("06", "09", "12", "15", "18")
+              and _f(rows[k].get("WSD")) is not None]
+    if hourly:
+        w["hourly_today"] = hourly
+    w["source"] = "기상청 단기예보"
+    w["rain_source"] = "Open-Meteo (지난 3일 비)"
+    sea = snap.setdefault("sea", {})
+    waves = {f"{k[8:10]}:00": _f(rows[k].get("WAV")) for k in keys if k.startswith(today)
+             and k[8:10] in ("06", "09", "12", "15", "18") and _f(rows[k].get("WAV")) is not None}
+    if waves:
+        sea["wave_today"] = {h: waves.get(h) for h in ("06:00", "09:00", "12:00", "15:00", "18:00")}
+        sea["wave_source"] = "기상청 단기예보"
+    # 날짜별 최대값: 기상청이 주는 날(보통 오늘~3일 뒤)은 기상청 값, 나머지는 기존(Open-Meteo) 값
+    daily = sea.setdefault("forecast_daily", {})
+    by_day = {}
+    for k in keys:
+        by_day.setdefault(f"{k[:4]}-{k[4:6]}-{k[6:8]}", []).append(rows[k])
+    for d, items in by_day.items():
+        ws = [x for x in (_f(i.get("WSD")) for i in items) if x is not None]
+        wv = [x for x in (_f(i.get("WAV")) for i in items) if x is not None]
+        if d not in daily or (not ws and not wv):
+            continue
+        e = daily[d]
+        if ws:
+            e["wind_max"] = round(max(ws), 1)
+        if wv:
+            e["wave_max"] = round(max(wv), 1)
+        e["storm"] = _storm_level(e.get("wave_max"), ws or [])
+        e["source"] = "기상청"
+
+
 def build_snapshot(site_id, site=None, prev=None):
     """site를 주면 그 정보로(앱에서 추가한 양식장), 없으면 config.SITES에서 찾는다."""
     site = site or SITES[site_id]
@@ -136,7 +204,8 @@ def build_snapshot(site_id, site=None, prev=None):
     if DATA_GO_KR_KEY:
         try:
             kma = fetchers.kma_short_forecast(DATA_GO_KR_KEY, site["lat"], site["lon"])
-            snap["weather"]["kma"] = kma          # 기상청 값이 있으면 앱은 이걸 우선 사용
+            _apply_kma(snap, kma, now)           # 기온·바람·파고는 기상청 값을 쓴다
+            snap["weather"]["kma"] = {"grid": kma.get("grid"), "base": kma.get("base")}  # 원본은 크기 때문에 저장 안 함
         except Exception as e:
             snap["errors"].append(f"기상청 단기예보: {e}")
         try:
