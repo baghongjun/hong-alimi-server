@@ -2,6 +2,7 @@
 
 API 하나가 실패해도 나머지는 계속 채우고, 실패한 항목은 errors에 남긴다.
 """
+import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
@@ -190,6 +191,9 @@ def build_snapshot(site_id, site=None, prev=None):
         snap.setdefault("sea", {})["mulddae_week"] = mulddae.mulddae_week(now.date())
     except Exception as e:
         snap["errors"].append(f"물때 이름: {e}")
+
+    # 오류 글에 요청 주소가 들어 있으면 인증키가 섞이므로 가린다 (스냅샷은 누구나 읽을 수 있다)
+    snap["errors"] = [re.sub(r"(?i)(servicekey|authkey|apikey)=[^&\s\"']+", r"\1=***", str(e)) for e in snap["errors"]]
 
     snap["risks"] = judge_risks(snap)
     return snap
