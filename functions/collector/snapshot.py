@@ -63,6 +63,7 @@ def _forecast_daily(wind_h, wave_h, start, days=5):
         if not ws and not wv:
             continue
         wind_max = round(max(ws), 1) if ws else None
+        wind_min = round(min(ws), 1) if ws else None
         wave_max = round(max(wv), 1) if wv else None
         storm = ""
         if (wave_max is not None and wave_max >= RULES["storm_warning_wave"]) or \
@@ -71,7 +72,7 @@ def _forecast_daily(wind_h, wave_h, start, days=5):
         elif (wave_max is not None and wave_max >= RULES["storm_watch_wave"]) or \
                 sum(1 for x in ws if x >= RULES["storm_watch_wind"]) >= 3:
             storm = "주의보"
-        out[d] = {"wave_max": wave_max, "wind_max": wind_max, "storm": storm}
+        out[d] = {"wave_max": wave_max, "wind_max": wind_max, "wind_min": wind_min, "storm": storm}
     return out
 
 
@@ -137,8 +138,10 @@ def _apply_kma(snap, kma, now):
         e = daily[d]
         if ws:
             e["wind_max"] = round(max(ws), 1)
+            e["wind_min"] = round(min(ws), 1)
         if wv:
             e["wave_max"] = round(max(wv), 1)
+            e["wave_min"] = round(min(wv), 1)
         e["storm"] = _storm_level(e.get("wave_max"), ws or [])
         e["source"] = "기상청"
 
@@ -152,6 +155,7 @@ def _apply_mid(snap, mid):
             continue
         e["wave_min"], e["wave_max"] = m["wave_min"], m["wave_max"]
         e["wind_max"] = None
+        e["wind_min"] = None
         e["storm"] = _storm_level(m["wave_max"], [])
         e["source"] = "기상청 중기"
 
