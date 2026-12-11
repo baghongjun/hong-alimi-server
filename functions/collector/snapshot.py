@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import fetchers, mulddae
+from . import fetchers, mulddae, sea_table
 from .config import RULES, SITES, get_key
 from .fetchers import KST
 from .stations import TIDE_STATIONS, WQ_STATIONS, distance_km
@@ -175,6 +175,21 @@ def _apply_mid(snap, mid):
         e["source"] = "기상청 중기"
 
 
+def _apply_sea_table(snap, table):
+    """기상청 해상 단기예보(구역별 표)가 있는 날은 풍속·파고를 그 범위로 덮는다. 사용자가 확인한 구역일 때만 쓴다."""
+    daily = snap.setdefault("sea", {}).setdefault("forecast_daily", {})
+    for d, e in daily.items():
+        t = table.get(d)
+        if not t or (t.get("wave_max") is None and t.get("wind_max") is None):
+            continue
+        for k in ("wind_min", "wind_max", "wave_min", "wave_max"):
+            if t.get(k) is not None:
+                e[k] = t[k]
+        wm = t.get("wind_max")
+        e["storm"] = _storm_level(e.get("wave_max"), [wm, wm] if wm is not None else [])
+        e["source"] = "기상청 해상예보"
+
+
 def build_snapshot(site_id, site=None, prev=None):
     """site를 주면 그 정보로(앱에서 추가한 양식장), 없으면 config.SITES에서 찾는다."""
     site = site or SITES[site_id]
@@ -249,6 +264,13 @@ def build_snapshot(site_id, site=None, prev=None):
                 _apply_mid(snap, fetchers.kma_mid_sea(DATA_GO_KR_KEY, site["mid_sea_reg"], now))
             except Exception as e:
                 snap["errors"].append(f"기상청 중기해상예보: {e}")
+        if site.get("warning_zone_name"):
+            try:
+                tbl = sea_table.fetch_zone(site["warning_zone_name"], now.date())
+                if tbl:
+                    _apply_sea_table(snap, tbl)
+            except Exception as e:
+                snap["errors"].append(f"기상청 해상예보: {e}")
         try:
             kw = site.get("warning_keywords") or fetchers.WARNING_AREA_KEYWORDS
             snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY, tuple(kw))
