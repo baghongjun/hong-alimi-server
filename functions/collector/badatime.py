@@ -13,7 +13,7 @@ import requests
 
 from .stations import distance_km
 
-MAX_KM = 15   # 좌표가 리 단위 중심점이라 몇 km 틀릴 수 있다: 이보다 멀면 쓰지 않는다
+MAX_KM = 100  # 멀어도 가장 가까운 지점을 쓴다 (화면에 거리가 같이 나온다). 지점이 전남뿐이라 너무 먼 곳은 제외
 _STATIONS = json.loads((Path(__file__).parent / "badatime_stations.json").read_text(encoding="utf-8")) \
     if (Path(__file__).parent / "badatime_stations.json").exists() else []
 
