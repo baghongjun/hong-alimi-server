@@ -94,8 +94,9 @@ def _storm_level(wave_max, winds):
     return ""
 
 
-def _apply_kma(snap, kma, now):
-    """기상청 단기예보 값으로 기온·바람·파고를 덮어쓴다 (Open-Meteo는 기상청 값이 없는 부분만 채운다)."""
+def _apply_kma(snap, kma, now, skip_temp=False):
+    """기상청 단기예보 값으로 기온·바람·파고를 덮어쓴다 (Open-Meteo는 기상청 값이 없는 부분만 채운다).
+    skip_temp: 지금 기온을 1시간 예보로 채우지 않는다 (실측 AWS가 있는 곳에서)."""
     rows = kma.get("by_time") or {}
     if not rows:
         return
@@ -105,7 +106,7 @@ def _apply_kma(snap, kma, now):
     past = [k for k in keys if k <= cur_key]
     cur = rows[past[-1] if past else keys[0]]
     w = snap.setdefault("weather", {})
-    if _f(cur.get("TMP")) is not None:
+    if _f(cur.get("TMP")) is not None and not skip_temp:
         w["temp"] = _f(cur["TMP"])
     if _f(cur.get("WSD")) is not None:
         w["wind_speed"] = _f(cur["WSD"])
@@ -117,7 +118,7 @@ def _apply_kma(snap, kma, now):
               and _f(rows[k].get("WSD")) is not None]
     if hourly:
         w["hourly_today"] = hourly
-    w["source"] = "기상청 단기예보"
+    w["source"] = "Open-Meteo" if skip_temp else "기상청 단기예보"   # skip이면 기온은 Open-Meteo 값
     w["rain_source"] = "Open-Meteo (지난 3일 비)"
     sea = snap.setdefault("sea", {})
     waves = {f"{k[8:10]}:00": _f(rows[k].get("WAV")) for k in keys if k.startswith(today)
@@ -391,7 +392,7 @@ def build_snapshot(site_id, site=None, prev=None):
     if DATA_GO_KR_KEY:
         try:
             kma = fetchers.kma_short_forecast(DATA_GO_KR_KEY, site["lat"], site["lon"])
-            _apply_kma(snap, kma, now)           # 기온·바람·파고는 기상청 값을 쓴다
+            _apply_kma(snap, kma, now, skip_temp=bool(aws.get_key()))   # 바람·파고는 기상청, 기온은 AWS 실측(없으면 Open-Meteo)
             snap["weather"]["kma"] = {"grid": kma.get("grid"), "base": kma.get("base")}  # 원본은 크기 때문에 저장 안 함
         except Exception as e:
             snap["errors"].append(f"기상청 단기예보: {e}")
