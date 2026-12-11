@@ -22,6 +22,16 @@ service cloud.firestore {
         && request.resource.data.lon > 124 && request.resource.data.lon < 132;
       allow update: if false;
     }
+    // 푸시 알림 받을 기기: 앱이 자기 토큰 문서만 쓴다. 읽기·삭제는 막음 (서버가 서비스 계정으로 읽음)
+    match /devices/{token} {
+      allow create, update: if request.resource.data.keys().hasOnly(['token', 'sites', 'prefs', 'updated_at'])
+        && request.resource.data.token == token
+        && request.resource.data.sites is list
+        && request.resource.data.sites.size() <= 10
+        && request.resource.data.prefs is map
+        && request.resource.data.prefs.keys().hasOnly(['warning', 'storm', 'disease', 'wind']);
+      allow read, delete: if false;
+    }
     match /{document=**} {
       allow read, write: if false;
     }
