@@ -399,9 +399,20 @@ def build_snapshot(site_id, site=None, prev=None):
         # AWS 키가 없을 때만 쓴다 (AWS가 잠깐 안 될 때도 1시간 값으로 되돌아가지 않는다).
         if aws.get_key():
             try:
-                near_aws = aws.nearest(site["lat"], site["lon"])
-                if near_aws:
-                    _apply_aws(snap, near_aws[0], near_aws[1], aws.fetch_latest(aws.get_key(), near_aws[0]["id"], now))
+                last_err = None
+                for st, km in aws.nearby(site["lat"], site["lon"]):
+                    try:
+                        obs = aws.fetch_latest(aws.get_key(), st["id"], now)
+                    except Exception as e:          # 이 지점이 느리거나 안 되면 다음 지점
+                        last_err = e
+                        continue
+                    if obs:                          # 값이 비어 있으면 다음 지점
+                        _apply_aws(snap, st, km, obs)
+                        break
+                else:
+                    if last_err:
+                        raise last_err
+                    raise RuntimeError("가까운 AWS 지점에서 최근 값을 못 받았어요")
             except Exception as e:
                 snap["errors"].append(f"기상청 AWS 관측: {e}")
                 # 이번에 못 받았으면 직전 AWS 값을 40분까지 그대로 둔다
