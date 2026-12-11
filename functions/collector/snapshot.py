@@ -202,7 +202,15 @@ def _apply_sea_obs(snap, obs, site):
 def _apply_sea_sst(snap, obs, site):
     """수질측정소 수온이 없을 때만 부이·조위관측소 실측 수온으로 채운다 (수질 값을 읽은 뒤에 불러야 한다)."""
     q = snap.setdefault("water", {})
-    if q.get("water_temp") is None:
+    wt = q.get("water_temp")
+    stale = wt is None or not (-2 <= wt <= 35)      # 앱도 이 범위 밖의 값은 쓰지 않는다
+    if not stale and q.get("time"):                  # 앱은 6시간 넘은 값도 실측으로 안 친다
+        try:
+            t = datetime.strptime(str(q["time"])[:16], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
+            stale = abs((datetime.now(KST) - t).total_seconds()) > 6 * 3600
+        except ValueError:
+            pass
+    if stale:
         near = sea_obs.nearest(obs, site["lat"], site["lon"], "tw", sea_obs.SST_MAX_KM)
         if near:
             o, km = near
