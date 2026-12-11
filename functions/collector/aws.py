@@ -5,10 +5,11 @@
 """
 import json
 import os
+import time
 from datetime import timedelta
 from pathlib import Path
 
-from . import fetchers
+import requests
 from .stations import distance_km
 
 URL = "https://apihub.kma.go.kr/api/typ01/cgi-bin/url/nph-aws2_min"
@@ -59,14 +60,40 @@ def parse_latest(text):
     return None
 
 
+_cache = {}   # (지점, 분) → 결과 또는 오류: 같은 지점을 여러 양식장이 쓰면 한 번만 부른다
+
+
+def _get(params):
+    """API허브는 가끔 느려서 시간 초과가 난다: 읽기 35초까지 기다리고 한 번 더 시도한다."""
+    last = None
+    for _ in range(2):
+        try:
+            r = requests.get(URL, params=params, timeout=(5, 35))
+            r.raise_for_status()
+            return r
+        except requests.RequestException as e:
+            last = e
+            time.sleep(1)
+    raise last
+
+
 def fetch_latest(key, stn, now):
     """now(KST) 직전 몇 분 안의 가장 최근 관측. 자료가 늦게 올라오는 걸 감안해 몇 번 앞 시각을 시도한다."""
-    for back in (2, 6, 12):
-        tm2 = (now - timedelta(minutes=back)).strftime("%Y%m%d%H%M")
-        r = fetchers._session.get(URL, params={"tm2": tm2, "stn": stn, "disp": 0, "help": 2,
-                                               "authKey": key}, timeout=fetchers.TIMEOUT)
-        r.raise_for_status()
-        got = parse_latest(r.text)
-        if got:
-            return got
-    return None
+    ck = (stn, now.strftime("%Y%m%d%H%M")[:11])
+    if ck in _cache:
+        if isinstance(_cache[ck], Exception):
+            raise _cache[ck]
+        return _cache[ck]
+    try:
+        got = None
+        for back in (2, 6, 12):
+            tm2 = (now - timedelta(minutes=back)).strftime("%Y%m%d%H%M")
+            r = _get({"tm2": tm2, "stn": stn, "disp": 0, "help": 2, "authKey": key})
+            got = parse_latest(r.text)
+            if got:
+                break
+    except Exception as e:
+        _cache[ck] = e
+        raise
+    _cache[ck] = got
+    return got

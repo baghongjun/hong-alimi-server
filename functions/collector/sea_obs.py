@@ -4,9 +4,11 @@
 키는 환경변수 KMA_APIHUB_KEY.
 """
 import os
+import time
 from math import isfinite
 
-from . import fetchers
+import requests
+
 from .stations import distance_km
 
 URL = "https://apihub.kma.go.kr/api/typ01/url/sea_obs.php"
@@ -51,12 +53,27 @@ def parse(text):
 def fetch_all(key, now):
     """지금 시각 직전 한 시간 안의 전국 해양 관측 (실행당 한 번)."""
     tm = now.strftime("%Y%m%d%H%M")
-    if tm[:11] not in _cache:       # 10분 안에서는 같은 요청
-        r = fetchers._session.get(URL, params={"tm": tm, "stn": 0, "help": 0, "authKey": key},
-                                  timeout=60)
-        r.raise_for_status()
-        _cache[tm[:11]] = parse(r.text)
-    return _cache[tm[:11]]
+    ck = tm[:11]                    # 10분 안에서는 같은 요청 (실패도 기억해서 양식장마다 다시 기다리지 않는다)
+    if ck not in _cache:
+        try:
+            last = None
+            for _ in range(3):      # 전체 지점이라 느리고 504가 잦다
+                try:
+                    r = requests.get(URL, params={"tm": tm, "stn": 0, "help": 0, "authKey": key},
+                                     timeout=(5, 60))
+                    r.raise_for_status()
+                    _cache[ck] = parse(r.text)
+                    break
+                except requests.RequestException as e:
+                    last = e
+                    time.sleep(2)
+            else:
+                raise last
+        except Exception as e:
+            _cache[ck] = e
+    if isinstance(_cache[ck], Exception):
+        raise _cache[ck]
+    return _cache[ck]
 
 
 def nearest(obs, lat, lon, field, max_km, types=None):
