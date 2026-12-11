@@ -1,0 +1,72 @@
+"""기상청 API허브 AWS 매분자료: 가까운 방재기상관측(AWS) 지점의 10분 평균 풍속·기온.
+
+지점 목록(좌표 포함)은 aws_stations.json (API허브 지점정보 inf=AWS 에서 한 번 받아 둔 것).
+키는 환경변수 KMA_APIHUB_KEY (GitHub Secret). 없으면 아무것도 하지 않는다.
+"""
+import json
+import os
+from datetime import timedelta
+from pathlib import Path
+
+from . import fetchers
+from .stations import distance_km
+
+URL = "https://apihub.kma.go.kr/api/typ01/cgi-bin/url/nph-aws2_min"
+_FILE = Path(__file__).with_name("aws_stations.json")
+MAX_KM = 15          # 이보다 먼 지점은 쓰지 않는다 (바다 위 바람과 달라진다)
+
+
+def get_key():
+    return os.environ.get("KMA_APIHUB_KEY", "").strip()
+
+
+def _stations():
+    try:
+        return json.loads(_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def nearest(lat, lon):
+    """(지점, 거리 km). 15km 안에 없으면 None."""
+    best = None
+    for s in _stations():
+        d = distance_km(lat, lon, s["lat"], s["lon"])
+        if best is None or d < best[1]:
+            best = (s, d)
+    return best if best and best[1] <= MAX_KM else None
+
+
+def _num(v):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if x <= -50 else x      # -50 이하는 관측 없음·오류 표시
+
+
+def parse_latest(text):
+    """응답 글에서 가장 최근 한 줄을 읽는다. → {time:'HH:MM', temp, wind10, wd10} 또는 None.
+    칸 순서: YYMMDDHHMI STN WD1 WS1 WDS WSS WD10 WS10 TA RE …"""
+    rows = [l.split() for l in text.splitlines() if l.strip() and not l.startswith("#")]
+    rows = [r for r in rows if len(r) >= 9 and r[0].isdigit() and len(r[0]) == 12]
+    for r in sorted(rows, key=lambda r: r[0], reverse=True):
+        ws10, ta = _num(r[7]), _num(r[8])
+        if ws10 is None and ta is None:
+            continue
+        return {"time": f"{r[0][8:10]}:{r[0][10:12]}", "temp": ta, "wind10": ws10,
+                "wd10": _num(r[6]) if ws10 is not None and ws10 > 0 else None}
+    return None
+
+
+def fetch_latest(key, stn, now):
+    """now(KST) 직전 몇 분 안의 가장 최근 관측. 자료가 늦게 올라오는 걸 감안해 몇 번 앞 시각을 시도한다."""
+    for back in (2, 6, 12):
+        tm2 = (now - timedelta(minutes=back)).strftime("%Y%m%d%H%M")
+        r = fetchers._session.get(URL, params={"tm2": tm2, "stn": stn, "disp": 0, "help": 2,
+                                               "authKey": key}, timeout=fetchers.TIMEOUT)
+        r.raise_for_status()
+        got = parse_latest(r.text)
+        if got:
+            return got
+    return None

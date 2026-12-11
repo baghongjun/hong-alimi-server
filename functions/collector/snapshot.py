@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import current, fetchers, mulddae, sea_table
+from . import aws, current, fetchers, mulddae, sea_table
 from .config import RULES, SITES, get_key
 from .fetchers import KST
 from .stations import TIDE_STATIONS, WQ_STATIONS, distance_km
@@ -161,6 +161,26 @@ def _apply_obs(snap, obs):
     w["source"] = f"기상청 실황 {obs['time']}"
 
 
+def _apply_aws(snap, st, km, obs):
+    """AWS 10분 관측으로 지금 기온·풍속·풍향을 덮는다. 값이 없는 항목은 그대로 둔다."""
+    if not obs:
+        return
+    w = snap.setdefault("weather", {})
+    changed = False
+    if obs.get("temp") is not None and -50 < obs["temp"] < 60:
+        w["temp"] = obs["temp"]
+        changed = True
+    if obs.get("wind10") is not None and obs["wind10"] >= 0:
+        w["wind_speed"] = obs["wind10"]
+        changed = True
+        if obs.get("wd10") is not None:
+            w["wind_dir"] = wind_dir_name(obs["wd10"])
+    if changed:
+        # '실황'이 들어가야 앱이 "… 기준"으로 보여준다
+        w["source"] = f"기상청 실황(AWS {st['name']} {obs['time']}, {km:.0f}km)"
+        w["aws"] = {"id": st["id"], "name": st["name"], "km": round(km, 1), "time": obs["time"]}
+
+
 def _apply_mid(snap, mid):
     """기상청 단기예보가 닿지 않는 날은 중기해상예보 파고로 덮는다. 풍속은 없으므로 비운다."""
     daily = snap.setdefault("sea", {}).setdefault("forecast_daily", {})
@@ -261,6 +281,14 @@ def build_snapshot(site_id, site=None, prev=None):
             _apply_obs(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))
         except Exception as e:
             snap["errors"].append(f"기상청 초단기실황: {e}")
+        # 10분 단위 AWS 관측(API허브): 가까운 지점이 있으면 기온·풍속을 이 값으로 덮는다
+        if aws.get_key():
+            try:
+                near_aws = aws.nearest(site["lat"], site["lon"])
+                if near_aws:
+                    _apply_aws(snap, near_aws[0], near_aws[1], aws.fetch_latest(aws.get_key(), near_aws[0]["id"], now))
+            except Exception as e:
+                snap["errors"].append(f"기상청 AWS 관측: {e}")
         if site.get("mid_sea_reg"):
             try:
                 _apply_mid(snap, fetchers.kma_mid_sea(DATA_GO_KR_KEY, site["mid_sea_reg"], now))
