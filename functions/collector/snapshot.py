@@ -186,8 +186,10 @@ def _apply_sea_table(snap, table):
             if t.get(k) is not None:
                 e[k] = t[k]
         wm = t.get("wind_max")
+        if t.get("mid"):   # 중기는 풍속이 없다 → 다른 출처의 풍속을 남겨 두지 않고 비운다
+            e["wind_min"] = e["wind_max"] = None
         e["storm"] = _storm_level(e.get("wave_max"), [wm, wm] if wm is not None else [])
-        e["source"] = "기상청 해상예보"
+        e["source"] = "기상청 중기" if t.get("mid") else "기상청 해상예보"
 
 
 def build_snapshot(site_id, site=None, prev=None):

@@ -105,19 +105,48 @@ def parse_table(html, today):
     return out
 
 
+MID_URL = "https://www.weather.go.kr/w/wnuri-sfct/today/mid-term.do"
+
+
+def parse_mid(html, today):
+    """중기(4~10일 뒤) 표 → {"YYYY-MM-DD": {wave_min, wave_max, wind_min: None, wind_max: None, "mid": True}}.
+    중기 해상예보는 파고만 있고 풍속은 없다. 오전·오후가 있으면 하루 범위로 합친다."""
+    text = re.sub(r"<[^>]+>", "|", html)
+    text = re.sub(r"\s+", " ", text)
+    out = {}
+    for mo, day, lo, hi in re.findall(
+            r"(\d{1,2})\. (\d{1,2})\([^)]*\)[^|]*\|\s*날씨:[^|]*?최저파고:\s*([\d.]+)m,\s*최고파고:\s*([\d.]+)m", text):
+        year = today.year + (1 if int(mo) < today.month - 6 else 0)
+        d = f"{year}-{int(mo):02d}-{int(day):02d}"
+        e = out.setdefault(d, {"wave_min": float(lo), "wave_max": float(hi),
+                               "wind_min": None, "wind_max": None, "mid": True})
+        e["wave_min"] = min(e["wave_min"], float(lo))
+        e["wave_max"] = max(e["wave_max"], float(hi))
+    return out
+
+
+def _get(url, codes):
+    r = _session.get(url, params={"topArea": codes[0], "midArea": codes[1], "btmArea": codes[2],
+                                  "unit": "m/s"},
+                     headers={"User-Agent": "Mozilla/5.0 (compatible; fisher-alimi)"}, timeout=TIMEOUT)
+    r.raise_for_status()
+    return r.text
+
+
 def fetch_zone(zone, today):
-    """구역 이름으로 5일치 풍속·파고 범위를 받는다. 모르는 구역이면 None."""
+    """구역 이름으로 5일치 풍속·파고 범위(단기) + 그 뒤 파고(중기)를 받는다. 모르는 구역이면 None."""
     codes = zone_code(zone)
     if not codes:
         return None
     key = (codes, today)
     if key not in _cache:
-        r = _session.get(URL, params={"topArea": codes[0], "midArea": codes[1], "btmArea": codes[2],
-                                      "unit": "m/s"},
-                         headers={"User-Agent": "Mozilla/5.0 (compatible; fisher-alimi)"}, timeout=TIMEOUT)
-        r.raise_for_status()
-        table = parse_table(r.text, today)
+        table = parse_table(_get(URL, codes), today)
         if not table:
             raise ValueError("해상 단기예보 표에서 날짜를 못 찾았어요 (페이지 모양이 바뀌었을 수 있어요)")
+        try:   # 중기는 없어도 단기 값은 그대로 쓴다
+            for d, v in parse_mid(_get(MID_URL, codes), today).items():
+                table.setdefault(d, v)
+        except Exception:
+            pass
         _cache[key] = table
     return _cache[key]
