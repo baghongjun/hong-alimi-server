@@ -11,10 +11,11 @@ import os
 import sys
 
 import firebase_admin
-from firebase_admin import credentials, firestore
+from firebase_admin import credentials, firestore, messaging
 
 from collector.config import SITES
 from collector.fetchers import _session
+from collector import notify
 from collector.snapshot import build_snapshot
 from collector.stations import county_name, site_from_location
 
@@ -48,7 +49,15 @@ def main() -> int:
         ref = db.collection("snapshots").document(site_id)
         prev = ref.get().to_dict()              # 어제 받아 둔 물때 등을 다시 받지 않으려고
         snap = build_snapshot(site_id, site, prev)
+        events = notify.current_events(snap)
+        snap["alert_state"], new_keys = notify.next_state(snap, prev, events)
         ref.set(snap)
+        try:
+            n = notify.send_all(db, messaging, site_id, events, new_keys)
+            if new_keys:
+                print(f"   알림 {len(new_keys)}건 → {n}대 발송")
+        except Exception as e:                  # 알림이 실패해도 수집은 계속한다
+            print(f"   - 알림 발송 오류: {e}")
         ref.collection("history").document(snap["updated_at"]).set(snap)
         print(f"[{site_id}] {snap['name']} 저장 완료 {snap['updated_at']} · 오류 {len(snap.get('errors', []))}건")
         for e in snap.get("errors", []):
