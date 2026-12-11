@@ -304,11 +304,8 @@ def build_snapshot(site_id, site=None, prev=None):
             snap["weather"]["kma"] = {"grid": kma.get("grid"), "base": kma.get("base")}  # 원본은 크기 때문에 저장 안 함
         except Exception as e:
             snap["errors"].append(f"기상청 단기예보: {e}")
-        try:
-            _apply_obs(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))
-        except Exception as e:
-            snap["errors"].append(f"기상청 초단기실황: {e}")
-        # 10분 단위 AWS 관측(API허브): 가까운 지점이 있으면 기온·풍속을 이 값으로 덮는다
+        # 10분 단위 AWS 관측(API허브): 있으면 기온·풍속을 이 값으로 쓴다. 1시간 단위 초단기실황은
+        # AWS 키가 없을 때만 쓴다 (AWS가 잠깐 안 될 때도 1시간 값으로 되돌아가지 않는다).
         if aws.get_key():
             try:
                 near_aws = aws.nearest(site["lat"], site["lon"])
@@ -316,6 +313,25 @@ def build_snapshot(site_id, site=None, prev=None):
                     _apply_aws(snap, near_aws[0], near_aws[1], aws.fetch_latest(aws.get_key(), near_aws[0]["id"], now))
             except Exception as e:
                 snap["errors"].append(f"기상청 AWS 관측: {e}")
+                # 이번에 못 받았으면 직전 AWS 값을 40분까지 그대로 둔다
+                pw = (prev or {}).get("weather") or {}
+                at = pw.get("aws") or {}
+                if "AWS" in str(pw.get("source", "")) and at.get("time"):
+                    try:
+                        hh, mm = map(int, str(at["time"]).split(":"))
+                        age = (now.hour * 60 + now.minute - hh * 60 - mm) % 1440
+                    except ValueError:
+                        age = 999
+                    if age <= 40:
+                        w = snap.setdefault("weather", {})
+                        for k in ("temp", "wind_speed", "wind_dir", "source", "aws"):
+                            if pw.get(k) is not None:
+                                w[k] = pw[k]
+        else:
+            try:
+                _apply_obs(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))
+            except Exception as e:
+                snap["errors"].append(f"기상청 초단기실황: {e}")
         # 바다 위 실측(해양기상부이·등표·조위관측소): 바다 바람과 수온
         if sea_obs.get_key():
             try:
