@@ -5,11 +5,30 @@
 - 화면이 바뀌면 읽지 못할 수 있다 (이때는 오류만 남기고 기존 값을 쓴다).
 수온은 1시간 단위로 갱신된다.
 """
+import json
 import re
+from pathlib import Path
 
 import requests
 
-URL = "https://www.badatime.com/332/sea-temp/{code}"
+from .stations import distance_km
+
+MAX_KM = 15   # 좌표가 리 단위 중심점이라 몇 km 틀릴 수 있다: 이보다 멀면 쓰지 않는다
+_STATIONS = json.loads((Path(__file__).parent / "badatime_stations.json").read_text(encoding="utf-8")) \
+    if (Path(__file__).parent / "badatime_stations.json").exists() else []
+
+
+def nearest(lat, lon):
+    """양식장에서 MAX_KM 안의 가장 가까운 수온 지점 → (지점, 거리 km) 또는 None."""
+    best = None
+    for s in _STATIONS:
+        d = distance_km(lat, lon, s["lat"], s["lon"])
+        if d <= MAX_KM and (best is None or d < best[1]):
+            best = (s, d)
+    return best
+
+
+URL ="https://www.badatime.com/332/sea-temp/{code}"
 _UA = "Mozilla/5.0 (compatible; fisher-alimi)"
 _cache = {}
 

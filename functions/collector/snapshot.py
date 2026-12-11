@@ -493,12 +493,17 @@ def build_snapshot(site_id, site=None, prev=None):
         except Exception as e:
             snap["errors"].append(f"수질 센서자료: {e}")
         # 가까운 연안 관측 수온(지점이 정해진 양식장만): 있으면 가장 먼저 쓴다
-        if site.get("sst_badatime"):
+        code, km = site.get("sst_badatime"), None
+        if not code:
+            nb = badatime.nearest(site["lat"], site["lon"])
+            if nb:
+                code, km = nb[0]["code"], nb[1]
+        if code:
             try:
-                b = badatime.fetch(site["sst_badatime"])
+                b = badatime.fetch(code)
                 q = snap.setdefault("water", {})
                 q["water_temp"], q["time"] = b["temp"], b["time"]
-                q["water_temp_src"] = f"{b['org']} {b['name']}".strip()
+                q["water_temp_src"] = f"{b['org']} {b['name']}".strip() + (f" {km:.0f}km" if km else "")
             except Exception as e:
                 snap["errors"].append(f"연안 수온: {e}")
         # 수질측정소 수온이 비었으면 바다 실측(부이·조위관측소) 수온으로 채운다
