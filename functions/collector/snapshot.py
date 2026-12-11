@@ -219,6 +219,29 @@ def _apply_sea_sst(snap, obs, site):
             q["water_temp_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {km:.0f}km"
 
 
+def _calibrate_sst(snap, now):
+    """오늘 실측 수온과 모델 수온의 차이를 모델 2주 전체에 더해 맞춘다 (미래 실측은 없으니 차이만큼 보정).
+    실측이 없거나 6시간 넘었거나 차이가 6°를 넘으면(모델이 크게 다름) 보정하지 않는다."""
+    sea = snap.get("sea") or {}
+    daily = sea.get("sst_daily") or {}
+    q = snap.get("water") or {}
+    wt, tm = q.get("water_temp"), q.get("time")
+    today = now.strftime("%Y-%m-%d")
+    if wt is None or not (-2 <= wt <= 35) or today not in daily:
+        return
+    try:
+        t = datetime.strptime(str(tm)[:16], "%Y-%m-%d %H:%M").replace(tzinfo=KST)
+        if abs((now - t).total_seconds()) > 6 * 3600:
+            return
+    except ValueError:
+        return
+    off = round(wt - daily[today], 1)
+    if abs(off) > 6:
+        return
+    sea["sst_daily"] = {d: round(v + off, 1) for d, v in daily.items()}
+    sea["sst_offset"] = off
+
+
 def _apply_mid(snap, mid):
     """기상청 단기예보가 닿지 않는 날은 중기해상예보 파고로 덮는다. 풍속은 없으므로 비운다."""
     daily = snap.setdefault("sea", {}).setdefault("forecast_daily", {})
@@ -414,6 +437,7 @@ def build_snapshot(site_id, site=None, prev=None):
                 _apply_sea_sst(snap, sea_obs.fetch_all(sea_obs.get_key(), now), site)
             except Exception as e:
                 snap["errors"].append(f"해양 수온: {e}")
+        _calibrate_sst(snap, now)       # 실측과 모델의 차이만큼 2주 수온을 맞춘다 (붉은갯병 판단도 이 값)
         # 조류(유향·유속): 가장 가까운 예보지점. 하루치라 오늘 받아 둔 값이 있으면 다시 받지 않는다
         try:
             near = current.nearest(site["lat"], site["lon"])
