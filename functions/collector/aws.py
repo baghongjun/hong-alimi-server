@@ -69,18 +69,23 @@ def parse_latest(text):
 _cache = {}   # (지점, 분) → 결과 또는 오류: 같은 지점을 여러 양식장이 쓰면 한 번만 부른다
 
 
+BUDGET_S = 75            # 한 번 수집에서 AWS에 쓸 수 있는 전체 대기 시간 (넘으면 더 부르지 않는다)
+_spent = [0.0]
+
+
 def _get(params):
-    """API허브는 가끔 느려서 시간 초과가 난다: 읽기 35초까지 기다리고 한 번 더 시도한다."""
-    last = None
-    for _ in range(2):
-        try:
-            r = requests.get(URL, params=params, timeout=(5, 35))
-            r.raise_for_status()
-            return r
-        except requests.RequestException as e:
-            last = e
-            time.sleep(1)
-    raise last
+    """API허브는 가끔 아주 느리다(60초 넘게). 한 번에 15초만 기다리고, 전체 예산을 넘으면 포기한다."""
+    if _spent[0] >= BUDGET_S:
+        raise RuntimeError("AWS 응답이 느려서 이번엔 건너뜀")
+    t0 = time.time()
+    try:
+        r = requests.get(URL, params=params, timeout=(4, 15))
+        r.raise_for_status()
+        return r
+    except requests.RequestException:
+        raise
+    finally:
+        _spent[0] += time.time() - t0
 
 
 def fetch_latest(key, stn, now):
@@ -92,7 +97,7 @@ def fetch_latest(key, stn, now):
         return _cache[ck]
     try:
         got = None
-        for back in (2, 6, 12):
+        for back in (2, 8):
             tm2 = (now - timedelta(minutes=back)).strftime("%Y%m%d%H%M")
             r = _get({"tm2": tm2, "stn": stn, "disp": 0, "help": 2, "authKey": key})
             got = parse_latest(r.text)

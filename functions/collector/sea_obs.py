@@ -62,10 +62,10 @@ def fetch_all(key, now):
     if ck not in _cache:
         last = None
         for tm in tms:
-            for _ in range(2):      # 전체 지점이라 느리고 504가 잦다
+            for _ in range(1):      # 전체 지점이라 느리고 504가 잦다 (수집 전체가 10분을 넘지 않게 한 번만)
                 try:
                     r = requests.get(URL, params={"tm": tm, "stn": 0, "help": 0, "authKey": key},
-                                     timeout=(5, 45))
+                                     timeout=(4, 30))
                     r.raise_for_status()
                     parsed = parse(r.text)
                     if parsed:
