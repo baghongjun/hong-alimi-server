@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import fetchers, mulddae, sea_table
+from . import current, fetchers, mulddae, sea_table
 from .config import RULES, SITES, get_key
 from .fetchers import KST
 from .stations import TIDE_STATIONS, WQ_STATIONS, distance_km
@@ -320,6 +320,24 @@ def build_snapshot(site_id, site=None, prev=None):
                 snap["water"] = {"note": "연결된 수질자동측정소가 없어요"}
         except Exception as e:
             snap["errors"].append(f"수질 센서자료: {e}")
+        # 조류(유향·유속): 가장 가까운 예보지점. 하루치라 오늘 받아 둔 값이 있으면 다시 받지 않는다
+        try:
+            near = current.nearest(site["lat"], site["lon"])
+            if near:
+                st, km = near
+                info = {"code": st["code"], "name": st["name"], "km": round(km, 1)}
+                today_s = now.strftime("%Y-%m-%d")
+                old = ((prev or {}).get("sea") or {}).get("current_today") or []
+                old_st = ((prev or {}).get("sea") or {}).get("current_station") or {}
+                if old and old_st.get("code") == st["code"] and all(str(r.get("time", "")).startswith(today_s) for r in old):
+                    rows = old
+                else:
+                    rows = current.fetch_today(DATA_GO_KR_KEY, st["code"], now.strftime("%Y%m%d"))
+                if rows:
+                    snap.setdefault("sea", {})["current_today"] = rows
+                    snap["sea"]["current_station"] = info
+        except Exception as e:
+            snap["errors"].append(f"조류예보: {e}")
     else:
         snap["errors"].append("공공데이터포털 키 없음: 기상청·조석·수질은 건너뜀")
 

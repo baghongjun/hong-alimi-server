@@ -26,12 +26,34 @@ def main():
     if not key:
         sys.exit("DATA_GO_KR_KEY 환경변수가 비어 있어요.")
     today = datetime.now().strftime("%Y%m%d")
-    out, bad = [], []
-    for i, s in enumerate(CODES, 1):
+    # 이미 받은 지점은 건너뛰고 빠진 곳만 다시 받는다 (여러 번 돌려도 된다)
+    out = json.loads(OUT.read_text(encoding="utf-8")) if OUT.exists() else []
+    have = {s["code"] for s in out}
+    todo = [s for s in CODES if s["code"] not in have]
+    print(f"이미 {len(have)}곳, 받을 곳 {len(todo)}곳")
+    bad = []
+    for i, s in enumerate(todo, 1):
         try:
-            r = requests.get(URL, params={"serviceKey": key, "obsCode": s["code"], "reqDate": today,
-                                          "min": 60, "numOfRows": 1, "type": "json"}, timeout=20)
-            j = r.json()
+            r = None
+            for attempt in range(3):   # 시간 초과·잠깐 끊김은 3번까지 다시 시도
+                try:
+                    r = requests.get(URL, params={"serviceKey": key, "obsCode": s["code"], "reqDate": today,
+                                                  "min": 60, "numOfRows": 1, "type": "json"}, timeout=40)
+                    break
+                except requests.RequestException:
+                    time.sleep(2 * (attempt + 1))
+            if r is None:
+                bad.append((s["code"], "연결 실패"))
+                continue
+            try:
+                j = r.json()
+            except ValueError:
+                bad.append((s["code"], f"JSON 아님 HTTP {r.status_code}: {r.text[:80]!r}"))
+                continue
+            if "OpenAPI_ServiceResponse" in j:   # 게이트웨이 오류 응답: 사유를 그대로 남긴다
+                h = (j["OpenAPI_ServiceResponse"] or {}).get("cmmMsgHeader") or {}
+                bad.append((s["code"], f"{h.get('returnReasonCode')} {h.get('returnAuthMsg') or h.get('errMsg')}"))
+                continue
             head = (j.get("response") or {}).get("header") or j.get("header") or {}
             code = str(head.get("resultCode", ""))
             if code not in ("0", "00"):
@@ -47,12 +69,13 @@ def main():
         except Exception as e:  # 한 지점이 실패해도 나머지는 계속
             bad.append((s["code"], str(e)[:60]))
         if i % 25 == 0:
-            print(f"{i}/{len(CODES)}")
-        time.sleep(0.15)
+            print(f"{i}/{len(todo)}")
+        time.sleep(0.4)
     OUT.write_text(json.dumps(out, ensure_ascii=False, indent=0), encoding="utf-8")
     print(f"저장: {len(out)}곳 → {OUT}")
     if bad:
-        print(f"실패 {len(bad)}곳:", bad[:8])
+        print(f"실패 {len(bad)}곳 (사유 종류):", sorted({b[1] for b in bad})[:6])
+        print("예:", bad[:3])
 
 
 if __name__ == "__main__":
