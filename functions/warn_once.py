@@ -38,7 +38,9 @@ def main() -> int:
         snap["warnings"] = warnings
         events = notify.current_events(snap)
         state, new_keys = notify.next_state(snap, prev, events)
-        ref.update({"warnings": warnings, "alert_state": state})
+        # 쓰기는 특보가 바뀌었거나 새 알림이 있을 때만 (Firestore 무료 쓰기 한도를 아끼려고)
+        if new_keys or warnings != prev.get("warnings"):
+            ref.update({"warnings": warnings, "alert_state": state})
         if new_keys:
             try:
                 n = notify.send_all(db, messaging, site_id, events, new_keys)
