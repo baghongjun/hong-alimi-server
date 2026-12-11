@@ -146,6 +146,21 @@ def _apply_kma(snap, kma, now):
         e["source"] = "기상청"
 
 
+def _apply_obs(snap, obs):
+    """초단기실황(관측)이 있으면 지금 기온·바람은 관측값으로 덮는다. 값이 이상하면(-50 이하 등) 쓰지 않는다."""
+    v = obs.get("values") or {}
+    w = snap.setdefault("weather", {})
+    t = _f(v.get("T1H"))
+    if t is None or t <= -50 or t >= 60:
+        return
+    w["temp"] = t
+    if (ws := _f(v.get("WSD"))) is not None and ws >= 0:
+        w["wind_speed"] = ws
+    if (vec := _f(v.get("VEC"))) is not None and vec >= 0:
+        w["wind_dir"] = wind_dir_name(vec)
+    w["source"] = f"기상청 실황 {obs['time']}"
+
+
 def _apply_mid(snap, mid):
     """기상청 단기예보가 닿지 않는 날은 중기해상예보 파고로 덮는다. 풍속은 없으므로 비운다."""
     daily = snap.setdefault("sea", {}).setdefault("forecast_daily", {})
@@ -225,6 +240,10 @@ def build_snapshot(site_id, site=None, prev=None):
             snap["weather"]["kma"] = {"grid": kma.get("grid"), "base": kma.get("base")}  # 원본은 크기 때문에 저장 안 함
         except Exception as e:
             snap["errors"].append(f"기상청 단기예보: {e}")
+        try:
+            _apply_obs(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))
+        except Exception as e:
+            snap["errors"].append(f"기상청 초단기실황: {e}")
         if site.get("mid_sea_reg"):
             try:
                 _apply_mid(snap, fetchers.kma_mid_sea(DATA_GO_KR_KEY, site["mid_sea_reg"], now))

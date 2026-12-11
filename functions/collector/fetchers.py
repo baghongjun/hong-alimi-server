@@ -113,6 +113,28 @@ def kma_short_forecast(service_key, lat, lon):
     return {"grid": [nx, ny], "base": base_date + base_time, "by_time": rows}
 
 
+def kma_ultra_now(service_key, lat, lon, now):
+    """기상청 초단기실황: 관측 기온(T1H, 소수점 1자리)·풍속(WSD)·풍향(VEC). 매시 정각 기준이고 40분쯤 지나야 나온다."""
+    nx, ny = latlon_to_kma_grid(lat, lon)
+    base = now.replace(minute=0, second=0, microsecond=0)
+    if now.minute < 45:
+        base -= timedelta(hours=1)
+    r = _session.get(
+        "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getUltraSrtNcst",
+        params={
+            "serviceKey": service_key, "pageNo": 1, "numOfRows": 20, "dataType": "JSON",
+            "base_date": base.strftime("%Y%m%d"), "base_time": base.strftime("%H00"), "nx": nx, "ny": ny,
+        },
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    body = r.json()["response"]
+    if body["header"]["resultCode"] != "00":
+        raise RuntimeError(f"기상청 초단기실황 오류: {body['header']}")
+    vals = {it["category"]: it["obsrValue"] for it in body["body"]["items"]["item"]}
+    return {"time": base.strftime("%H:00"), "values": vals}
+
+
 def kma_warnings(service_key, stn_id):
     """기상청 기상특보 목록. 응답 항목 이름은 활용신청 후 명세서로 한 번 확인할 것."""
     today = datetime.now(KST)
