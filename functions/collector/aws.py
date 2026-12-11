@@ -13,7 +13,7 @@ from .stations import distance_km
 
 URL = "https://apihub.kma.go.kr/api/typ01/cgi-bin/url/nph-aws2_min"
 _FILE = Path(__file__).with_name("aws_stations.json")
-MAX_KM = 15          # 이보다 먼 지점은 쓰지 않는다 (바다 위 바람과 달라진다)
+MAX_KM = 200         # 사실상 제한 없음: 가장 가까운 지점을 쓰고, 거리는 앱에 같이 보여준다
 
 
 def get_key():
@@ -28,7 +28,7 @@ def _stations():
 
 
 def nearest(lat, lon):
-    """(지점, 거리 km). 15km 안에 없으면 None."""
+    """(지점, 거리 km). 가장 가까운 지점 (200km 넘게 멀면 None)."""
     best = None
     for s in _stations():
         d = distance_km(lat, lon, s["lat"], s["lon"])
