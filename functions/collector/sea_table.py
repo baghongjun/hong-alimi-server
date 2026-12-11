@@ -96,6 +96,9 @@ def parse_table(html, today):
         wind, wave = _num(cells[2]), _num(cells[3])
         e = out.setdefault(cur.strftime("%Y-%m-%d"),
                            {"wind_min": None, "wind_max": None, "wave_min": None, "wave_max": None})
+        part = "am" if "오전" in cells[0] else "pm" if "오후" in cells[0] else None
+        if part and (wind or wave):      # 오전·오후 따로도 보관 (오늘 시간대별 칸에 쓴다)
+            e[part] = {"wind": wind, "wave": wave}
         if wind:
             e["wind_min"] = wind[0] if e["wind_min"] is None else min(e["wind_min"], wind[0])
             e["wind_max"] = wind[1] if e["wind_max"] is None else max(e["wind_max"], wind[1])

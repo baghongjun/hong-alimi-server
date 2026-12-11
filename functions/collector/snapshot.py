@@ -271,6 +271,31 @@ def _apply_sea_table(snap, table):
             e["wind_min"] = e["wind_max"] = None
         e["storm"] = _storm_level(e.get("wave_max"), [wm, wm] if wm is not None else [])
         e["source"] = "기상청 중기" if t.get("mid") else "기상청 해상예보"
+    _apply_sea_table_today(snap, table)
+
+
+def _apply_sea_table_today(snap, table):
+    """'오늘 바람·파고' 칸(06~18시)도 구역별 해상예보로 맞춘다: 06·09·12시는 오전, 15·18시는 오후 값(범위의 큰 쪽).
+    오전·오후 중 하나만 있으면 그 값을 쓴다. 표에 오늘이 없으면 기존 값(격자 예보)을 그대로 둔다."""
+    today = snap["updated_at"][:10]
+    t = table.get(today) or {}
+    am, pm = t.get("am"), t.get("pm")
+    if not (am or pm):
+        return
+    w = snap.setdefault("weather", {})
+    hourly = w.get("hourly_today") or []
+    for h in hourly:
+        part = (am if h["time"][:2] in ("06", "09", "12") else pm) or am or pm
+        if part.get("wind"):
+            h["wind_speed"] = part["wind"][1]
+    sea = snap.setdefault("sea", {})
+    wave = sea.get("wave_today") or {}
+    for k in list(wave):
+        part = (am if k[:2] in ("06", "09", "12") else pm) or am or pm
+        if part.get("wave"):
+            wave[k] = part["wave"][1]
+    if hourly or wave:
+        w["hourly_source"] = sea["wave_source"] = "기상청 해상예보"
 
 
 def build_snapshot(site_id, site=None, prev=None):
