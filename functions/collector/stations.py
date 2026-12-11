@@ -75,8 +75,10 @@ def sea_zone_keywords(lat, lon):
         return ("서해중부", "충남", "인천", "경기")
     if lat >= 35.4:
         return ("서해남부", "전북")
-    if lat >= 34.5:
+    if lat >= 35.0:
         return ("전남북부서해", "서해남부")
+    if lat >= 34.5:
+        return ("전남중부서해", "서해남부")
     return ("전남남부서해", "서해남부")
 
 

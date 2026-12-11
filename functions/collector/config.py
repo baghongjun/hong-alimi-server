@@ -16,7 +16,7 @@ SITES = {
         "lon": 126.33,
         # 기상청 특보 발표관서 (광주지방기상청)
         "kma_warning_stn": "156",
-        "warning_zone_name": "전남북부서해앞바다",   # 이 양식장이 속한 특보 구역 (확인된 값이라 exact)
+        "warning_zone_name": "전남중부서해앞바다",   # 이 양식장이 속한 특보 구역 (확인된 값이라 exact)
         # 아래 코드는 각 API 명세의 정점 목록에서 찾아 채운다.
         "tide_station": "DT_0007",   # 국립해양조사원 목포 조위관측소
         "wq_sensor_station": "NEP2002",     # 수질자동측정망 영산목포 정점코드: find_station.py 로 찾아서 넣기

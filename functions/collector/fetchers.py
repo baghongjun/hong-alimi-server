@@ -136,8 +136,8 @@ def kma_warnings(service_key, stn_id):
     return body["body"]["items"]["item"]
 
 
-# 신안 양식장에 해당하는 특보 구역 이름 (육상: 신안 / 바다: 전남북부서해앞바다·서해남부)
-WARNING_AREA_KEYWORDS = ("신안", "전남북부서해앞바다", "서해남부")
+# 신안 양식장에 해당하는 특보 구역 이름 (육상: 신안 / 바다: 전남중부서해앞바다·서해남부)
+WARNING_AREA_KEYWORDS = ("신안", "전남중부서해앞바다", "서해남부")
 
 
 _PWN_CACHE = {}
@@ -173,7 +173,7 @@ def _issued(tm):
 
 
 def _split_warnings(text):
-    """'o 풍랑주의보 : 전남북부서해앞바다, ...' → [(이름, 구역글)]"""
+    """'o 풍랑주의보 : 전남중부서해앞바다, ...' → [(이름, 구역글)]"""
     import re
     out = []
     for chunk in re.split(r"(?:^|\n|\r)\s*o\s+", text or ""):
@@ -196,7 +196,7 @@ def kma_warning_status(service_key, keywords=WARNING_AREA_KEYWORDS):
     """기상청 '특보 현황'(getPwnStatus) 중 양식장 구역에 걸린 것만, 풍랑을 맨 앞으로.
 
     반환: [{"name": "풍랑주의보", "kind": "풍랑", "level": "주의보", "preliminary": False,
-            "areas": "전남북부서해앞바다", "all_areas": "...", "issued": "12월 10일 01:00"}, ...]
+            "areas": "전남중부서해앞바다", "all_areas": "...", "issued": "12월 10일 01:00"}, ...]
     """
     out, seen = [], set()
     for it in _pwn_items(service_key):
