@@ -325,6 +325,7 @@ def _apply_sea_table_today(snap, table):
     cur = (am if int(snap["updated_at"][11:13]) < 12 else pm) or am or pm
     if cur.get("wave"):
         sea["wave_now"] = cur["wave"][1]
+        sea["wave_now_min"] = cur["wave"][0]
     if hourly or wave:
         w["hourly_source"] = sea["wave_source"] = "기상청 해상예보"
 
