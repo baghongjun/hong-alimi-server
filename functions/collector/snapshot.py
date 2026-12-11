@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timedelta
 
-from . import aws, current, fetchers, mulddae, sea_obs, sea_table
+from . import aws, badatime, current, fetchers, mulddae, sea_obs, sea_table
 from .config import RULES, SITES, get_key
 from .fetchers import KST
 from .stations import TIDE_STATIONS, WQ_STATIONS, distance_km
@@ -492,6 +492,15 @@ def build_snapshot(site_id, site=None, prev=None):
                 snap["water"] = {"note": "연결된 수질자동측정소가 없어요"}
         except Exception as e:
             snap["errors"].append(f"수질 센서자료: {e}")
+        # 가까운 연안 관측 수온(지점이 정해진 양식장만): 있으면 가장 먼저 쓴다
+        if site.get("sst_badatime"):
+            try:
+                b = badatime.fetch(site["sst_badatime"])
+                q = snap.setdefault("water", {})
+                q["water_temp"], q["time"] = b["temp"], b["time"]
+                q["water_temp_src"] = f"{b['org']} {b['name']}".strip()
+            except Exception as e:
+                snap["errors"].append(f"연안 수온: {e}")
         # 수질측정소 수온이 비었으면 바다 실측(부이·조위관측소) 수온으로 채운다
         if sea_obs.get_key():
             try:
