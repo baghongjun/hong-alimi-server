@@ -136,6 +136,45 @@ def kma_warnings(service_key, stn_id):
     return body["body"]["items"]["item"]
 
 
+def kma_mid_sea(service_key, reg_id, now):
+    """기상청 중기해상예보: 4~10일 뒤 파고 범위(m). 풍속은 제공되지 않는다.
+    2026-11-26 이후 하루 1회(18시) 발표이고 최근 24시간 자료만 준다 → 가장 최근 18시 발표를 쓴다.
+    반환: {"YYYY-MM-DD": {"wave_min": x, "wave_max": y}} (오전·오후가 있으면 하루 범위로 합친다)"""
+    base = now.replace(hour=18, minute=0, second=0, microsecond=0)
+    if now < base:
+        base -= timedelta(days=1)
+    r = _session.get(
+        "https://apis.data.go.kr/1360000/MidFcstInfoService/getMidSeaFcst",
+        params={"serviceKey": service_key, "pageNo": 1, "numOfRows": 10, "dataType": "JSON",
+                "regId": reg_id, "tmFc": base.strftime("%Y%m%d1800")},
+        timeout=TIMEOUT,
+    )
+    r.raise_for_status()
+    body = r.json()["response"]
+    if body["header"]["resultCode"] != "00":
+        raise RuntimeError(f"중기해상예보 오류: {body['header']}")
+    items = body["body"]["items"]["item"]
+    it = items[0] if isinstance(items, list) else items
+
+    def num(k):
+        try:
+            return float(it[k])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    out = {}
+    for n in range(4, 11):
+        lows = [num(f"wh{n}A{s}") for s in ("Am", "Pm")] if n <= 7 else [num(f"wh{n}A")]
+        highs = [num(f"wh{n}B{s}") for s in ("Am", "Pm")] if n <= 7 else [num(f"wh{n}B")]
+        lows = [x for x in lows if x is not None]
+        highs = [x for x in highs if x is not None]
+        if not highs:
+            continue
+        day = (base + timedelta(days=n)).strftime("%Y-%m-%d")
+        out[day] = {"wave_min": min(lows) if lows else None, "wave_max": max(highs)}
+    return out
+
+
 # 신안 양식장에 해당하는 특보 구역 이름 (육상: 신안 / 바다: 전남중부서해앞바다·서해남부)
 WARNING_AREA_KEYWORDS = ("신안", "전남중부서해앞바다", "서해남부")
 

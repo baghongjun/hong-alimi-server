@@ -143,6 +143,19 @@ def _apply_kma(snap, kma, now):
         e["source"] = "기상청"
 
 
+def _apply_mid(snap, mid):
+    """기상청 단기예보가 닿지 않는 날은 중기해상예보 파고로 덮는다. 풍속은 없으므로 비운다."""
+    daily = snap.setdefault("sea", {}).setdefault("forecast_daily", {})
+    for d, e in daily.items():
+        m = mid.get(d)
+        if not m or e.get("source") == "기상청":
+            continue
+        e["wave_min"], e["wave_max"] = m["wave_min"], m["wave_max"]
+        e["wind_max"] = None
+        e["storm"] = _storm_level(m["wave_max"], [])
+        e["source"] = "기상청 중기"
+
+
 def build_snapshot(site_id, site=None, prev=None):
     """site를 주면 그 정보로(앱에서 추가한 양식장), 없으면 config.SITES에서 찾는다."""
     site = site or SITES[site_id]
@@ -208,6 +221,11 @@ def build_snapshot(site_id, site=None, prev=None):
             snap["weather"]["kma"] = {"grid": kma.get("grid"), "base": kma.get("base")}  # 원본은 크기 때문에 저장 안 함
         except Exception as e:
             snap["errors"].append(f"기상청 단기예보: {e}")
+        if site.get("mid_sea_reg"):
+            try:
+                _apply_mid(snap, fetchers.kma_mid_sea(DATA_GO_KR_KEY, site["mid_sea_reg"], now))
+            except Exception as e:
+                snap["errors"].append(f"기상청 중기해상예보: {e}")
         try:
             kw = site.get("warning_keywords") or fetchers.WARNING_AREA_KEYWORDS
             snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY, tuple(kw))
