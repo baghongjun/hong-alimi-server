@@ -1,0 +1,35 @@
+name: warn
+run-name: warn (${{ inputs.source || github.event_name }})
+
+# 특보 알림만 빠르게 확인한다 (전체 수집은 collect.yml, 10분마다).
+on:
+  schedule:
+    - cron: "*/5 * * * *"    # GitHub 예약은 늦을 수 있어 보조용. 정확히 하려면 cron-job.org 에서 2~3분마다 호출
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "누가 실행했는지"
+        required: false
+        default: "manual"
+
+concurrency:
+  group: warn
+  cancel-in-progress: false
+
+jobs:
+  warn:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install requests firebase-admin korean-lunar-calendar
+      - name: Check warnings and notify
+        working-directory: functions
+        env:
+          DATA_GO_KR_KEY: ${{ secrets.DATA_GO_KR_KEY }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: python warn_once.py

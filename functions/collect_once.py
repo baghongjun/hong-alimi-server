@@ -21,14 +21,17 @@ from collector.snapshot import build_snapshot
 from collector.stations import county_name, site_from_location
 
 
-def main() -> int:
+def init_db():
     raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
     if not raw:
         print("FIREBASE_SERVICE_ACCOUNT 환경 변수가 비어 있어요.", file=sys.stderr)
-        return 1
+        return None
     firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
-    db = firestore.client()
+    return firestore.client()
 
+
+def load_jobs(db):
+    """수집할 양식장 목록: [(id, site 설정 또는 None)]. 전체 수집과 특보 알림이 같이 쓴다."""
     jobs = [(site_id, None) for site_id in SITES]
 
     # 앱에서 추가한 양식장 (Firestore 'sites' 컬렉션)
@@ -47,13 +50,23 @@ def main() -> int:
         apply_zone(site, d.get("warning_zone"), county)   # 사용자가 확인한 구역
         site.update(SITE_OVERRIDES.get(doc.id, {}))
         jobs.append((doc.id, site))
+    return jobs
+
+
+def main() -> int:
+    db = init_db()
+    if db is None:
+        return 1
+    jobs = load_jobs(db)
 
     for site_id, site in jobs:
         ref = db.collection("snapshots").document(site_id)
         prev = ref.get().to_dict()              # 어제 받아 둔 물때 등을 다시 받지 않으려고
         snap = build_snapshot(site_id, site, prev)
         events = notify.current_events(snap)
-        snap["alert_state"], new_keys = notify.next_state(snap, prev, events)
+        # 수집하는 동안 특보 알림 작업(warn_once)이 먼저 보냈을 수 있으니, 알림 상태는 지금 다시 읽는다
+        latest = ref.get().to_dict() or prev
+        snap["alert_state"], new_keys = notify.next_state(snap, latest, events)
         ref.set(snap)
         try:
             n = notify.send_all(db, messaging, site_id, events, new_keys)
