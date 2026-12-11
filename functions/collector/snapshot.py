@@ -179,6 +179,9 @@ def build_snapshot(site_id, site=None, prev=None):
                 rows = fetchers.water_quality_sensor(DATA_GO_KR_KEY, site["wq_sensor_station"])
                 if rows:
                     snap["water"] = rows[-1]          # 가장 최근 측정값
+                    # 측정 못 한 항목은 -99 같은 값으로 오므로 비운다 (앱에 -99로 보이지 않게)
+                    snap["water"] = {k: (None if isinstance(v, (int, float)) and v <= -90 else v)
+                                     for k, v in snap["water"].items()}
             else:
                 snap["water"] = {"note": "연결된 수질자동측정소가 없어요"}
         except Exception as e:
