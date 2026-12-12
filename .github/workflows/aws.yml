@@ -1,0 +1,35 @@
+name: aws
+run-name: aws (${{ inputs.source || github.event_name }})
+
+# AWS 기온·바람만 따로 받는다 (전체 수집 collect.yml 과 별개). 정확히 하려면 cron-job.org 에서 2~3분마다 호출.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "누가 실행했는지"
+        required: false
+        default: "manual"
+
+concurrency:
+  group: aws
+  cancel-in-progress: false
+
+jobs:
+  aws:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install requests firebase-admin korean-lunar-calendar
+      - name: Fetch AWS and update
+        working-directory: functions
+        env:
+          KMA_APIHUB_KEY: ${{ secrets.KMA_APIHUB_KEY }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: python aws_once.py

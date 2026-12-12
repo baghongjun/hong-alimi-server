@@ -403,29 +403,19 @@ def build_snapshot(site_id, site=None, prev=None):
         if aws.get_key():
             # 가장 가까운 AWS 한 곳만 쓴다. 값이 안 오면 다른 곳이나 Open-Meteo로 바꾸지 않고
             # 그 지점의 직전 값을 그대로 둔다 (시각은 옛 시각 그대로 보인다).
+            # AWS는 여기서 받지 않는다: 따로 도는 aws_once.py(2~3분마다)가 받아서 weather 에 덮어쓴다.
+            # 전체 수집은 AWS를 기다리지 않고, 직전 AWS 값(같은 지점)을 그대로 이어 받는다.
             near_aws = aws.nearest(site["lat"], site["lon"])
-            got = False
-            if near_aws:
-                try:
-                    obs = aws.fetch_latest(aws.get_key(), near_aws[0]["id"], now)
-                    if obs:
-                        _apply_aws(snap, near_aws[0], near_aws[1], obs)
-                        got = True
-                    else:
-                        snap["errors"].append(f"기상청 AWS 관측: {near_aws[0]['name']} 최근 값 없음 (직전 값 유지)")
-                except Exception as e:
-                    snap["errors"].append(f"기상청 AWS 관측: {e} (직전 값 유지)")
-            if not got:
-                pw = (prev or {}).get("weather") or {}
-                at = pw.get("aws") or {}
-                w = snap.setdefault("weather", {})
-                if near_aws and at.get("id") == near_aws[0]["id"]:
-                    for k in ("temp", "wind_speed", "wind_dir", "source", "aws"):
-                        if pw.get(k) is not None:
-                            w[k] = pw[k]
-                else:                                # 받아 둔 값이 없으면 예보로 채우지 않고 비워 둔다
-                    w["temp"] = None
-                    w["source"] = ""
+            pw = (prev or {}).get("weather") or {}
+            at = pw.get("aws") or {}
+            w = snap.setdefault("weather", {})
+            if near_aws and at.get("id") == near_aws[0]["id"]:
+                for k in ("temp", "wind_speed", "wind_dir", "source", "aws"):
+                    if pw.get(k) is not None:
+                        w[k] = pw[k]
+            else:                                    # 받아 둔 값이 없으면 예보로 채우지 않고 비워 둔다
+                w["temp"] = None
+                w["source"] = ""
         else:
             try:
                 _apply_obs(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))
