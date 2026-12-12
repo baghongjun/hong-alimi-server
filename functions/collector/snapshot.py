@@ -45,7 +45,7 @@ def _warning_zone(site):
     return {"name": "·".join(kws), "exact": False}
 
 
-def _forecast_daily(wind_h, wave_h, start, days=5):
+def _forecast_daily(wind_h, wave_h, start, days=10):
     """날짜별 최대 파고·최대 바람과 풍랑 예상. 기준은 기상청 풍랑특보 기준을 따른 참고용(공식 특보 아님).
     풍랑주의보급: 풍속 14m/s 이상 3시간 이상 또는 파고 3m 이상 / 경보급: 21m/s 3시간 이상 또는 5m 이상."""
     def by_day(h):

@@ -6,6 +6,7 @@
  - 특보 조회가 실패한 회차(warnings=None)는 이전 특보 키를 그대로 이어 받는다.
  - 이전 스냅샷에 alert_state가 없으면(첫 실행·새 양식장) 상태만 저장하고 보내지 않는다.
 """
+from datetime import datetime, timedelta
 import time
 
 KEEP_SECONDS = 12 * 3600
@@ -32,7 +33,14 @@ def current_events(snap):
         body = " · ".join(x for x in (site, f"{w['issued']} 발표" if w.get("issued") else "") if x)
         ev[f"warning:{name}"] = {"kind": "warning", "title": title, "body": body or "기상청 발표"}
     fd = ((snap.get("sea") or {}).get("forecast_daily")) or {}
+    base = (snap.get("updated_at") or "")[:10]
+    try:
+        limit = (datetime.strptime(base, "%Y-%m-%d") + timedelta(days=4)).strftime("%Y-%m-%d")
+    except ValueError:
+        limit = "9999-12-31"
     for d in sorted(fd):
+        if d > limit:            # 5일 뒤부터는 예보가 자주 바뀌어서 알림은 보내지 않는다 (화면에서만 보여줌)
+            continue
         e = fd[d] or {}
         lv = e.get("storm")
         if not lv:

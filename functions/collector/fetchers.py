@@ -22,7 +22,7 @@ TIMEOUT = 20
 
 # ---------------------------------------------------------------- Open-Meteo (키 없음)
 
-def open_meteo_weather(lat, lon, past_days=3, forecast_days=7):
+def open_meteo_weather(lat, lon, past_days=3, forecast_days=10):
     """시간별 기온·풍속(m/s)·풍향·강수, 일별 강수 합계."""
     r = _session.get(
         "https://api.open-meteo.com/v1/forecast",
@@ -40,7 +40,7 @@ def open_meteo_weather(lat, lon, past_days=3, forecast_days=7):
     return r.json()
 
 
-def open_meteo_marine(lat, lon, past_days=7, forecast_days=7):
+def open_meteo_marine(lat, lon, past_days=7, forecast_days=10):
     """시간별 파고(m)·바다 표층 수온(모델 예측)."""
     r = _session.get(
         "https://marine-api.open-meteo.com/v1/marine",
