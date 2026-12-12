@@ -70,6 +70,8 @@ def main() -> int:
         # 수집하는 동안 특보 알림 작업(warn_once)이 먼저 보냈을 수 있으니, 알림 상태는 지금 다시 읽는다
         latest = ref.get().to_dict() or prev
         snap["alert_state"], new_keys = notify.next_state(snap, latest, events)
+        if (latest or {}).get("warning_map"):  # 특보 지도는 warn_once 가 넣는다: 덮어쓸 때 지우지 않게
+            snap["warning_map"] = latest["warning_map"]
         ref.set(snap)
         try:
             n = notify.send_all(db, messaging, site_id, events, new_keys)

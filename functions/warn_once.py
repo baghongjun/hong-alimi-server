@@ -9,7 +9,7 @@ import sys
 from firebase_admin import messaging
 
 from collect_once import init_db, load_jobs
-from collector import notify
+from collector import notify, warn_map
 from collector.config import get_key
 from collector.fetchers import WARNING_AREA_KEYWORDS, kma_warning_status
 
@@ -23,11 +23,18 @@ def main() -> int:
         print("DATA_GO_KR_KEY 가 없어요.", file=sys.stderr)
         return 1
     sent_total = 0
+    try:                                # 기상청 특보 발효현황 지도 (앱 안내사항에 보여 준다)
+        wmap = warn_map.fetch()
+    except Exception as e:
+        print(f"특보 지도 못 받음: {e}")
+        wmap = None
     for site_id, site in load_jobs(db):
         ref = db.collection("snapshots").document(site_id)
         prev = ref.get().to_dict()
         if not prev:                    # 아직 한 번도 수집 안 된 양식장은 전체 수집이 먼저
             continue
+        if wmap and prev.get("warning_map") != wmap:
+            ref.update({"warning_map": wmap})
         kw = tuple((site or {}).get("warning_keywords") or WARNING_AREA_KEYWORDS)
         try:
             warnings = kma_warning_status(key, kw)
