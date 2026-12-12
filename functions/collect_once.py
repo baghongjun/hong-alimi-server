@@ -13,8 +13,11 @@ import sys
 import firebase_admin
 from firebase_admin import credentials, firestore, messaging
 
+from datetime import datetime
+
+from collector import aws
 from collector.config import SITE_OVERRIDES, SITES
-from collector.fetchers import _session
+from collector.fetchers import KST, _session
 from collector import notify
 from collector.sea_zones import apply_zone
 from collector.snapshot import build_snapshot
@@ -58,6 +61,18 @@ def main() -> int:
     if db is None:
         return 1
     jobs = load_jobs(db)
+
+    # 가장 가까운 AWS 지점들을 동시에 미리 받는다 (오래 걸려도 서로 기다리지 않게)
+    if aws.get_key():
+        from collector.config import SITES as _S
+        stns = []
+        for sid, st in jobs:
+            s = st or _S.get(sid) or {}
+            if "lat" in s and "lon" in s:
+                n = aws.nearest(s["lat"], s["lon"])
+                if n:
+                    stns.append(n[0]["id"])
+        aws.prefetch(aws.get_key(), stns, datetime.now(KST))
 
     for site_id, site in jobs:
         ref = db.collection("snapshots").document(site_id)

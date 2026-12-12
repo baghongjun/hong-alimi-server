@@ -118,7 +118,9 @@ def _apply_kma(snap, kma, now, skip_temp=False):
               and _f(rows[k].get("WSD")) is not None]
     if hourly:
         w["hourly_today"] = hourly
-    w["source"] = "Open-Meteo" if skip_temp else "기상청 단기예보"   # skip이면 기온은 Open-Meteo 값
+    w["source"] = "" if skip_temp else "기상청 단기예보"   # skip이면 기온 출처는 AWS 값이 들어올 때만 적는다
+    if skip_temp:
+        w["temp"] = None                                # Open-Meteo 기온도 쓰지 않는다
     w["rain_source"] = "Open-Meteo (지난 3일 비)"
     sea = snap.setdefault("sea", {})
     waves = {f"{k[8:10]}:00": _f(rows[k].get("WAV")) for k in keys if k.startswith(today)
@@ -399,37 +401,31 @@ def build_snapshot(site_id, site=None, prev=None):
         # 10분 단위 AWS 관측(API허브): 있으면 기온·풍속을 이 값으로 쓴다. 1시간 단위 초단기실황은
         # AWS 키가 없을 때만 쓴다 (AWS가 잠깐 안 될 때도 1시간 값으로 되돌아가지 않는다).
         if aws.get_key():
-            try:
-                last_err = None
-                for st, km in aws.nearby(site["lat"], site["lon"]):
-                    try:
-                        obs = aws.fetch_latest(aws.get_key(), st["id"], now)
-                    except Exception as e:          # 이 지점이 느리거나 안 되면 다음 지점
-                        last_err = e
-                        continue
-                    if obs:                          # 값이 비어 있으면 다음 지점
-                        _apply_aws(snap, st, km, obs)
-                        break
-                else:
-                    if last_err:
-                        raise last_err
-                    raise RuntimeError("가까운 AWS 지점에서 최근 값을 못 받았어요")
-            except Exception as e:
-                snap["errors"].append(f"기상청 AWS 관측: {e}")
-                # 이번에 못 받았으면 직전 AWS 값을 40분까지 그대로 둔다
+            # 가장 가까운 AWS 한 곳만 쓴다. 값이 안 오면 다른 곳이나 Open-Meteo로 바꾸지 않고
+            # 그 지점의 직전 값을 그대로 둔다 (시각은 옛 시각 그대로 보인다).
+            near_aws = aws.nearest(site["lat"], site["lon"])
+            got = False
+            if near_aws:
+                try:
+                    obs = aws.fetch_latest(aws.get_key(), near_aws[0]["id"], now)
+                    if obs:
+                        _apply_aws(snap, near_aws[0], near_aws[1], obs)
+                        got = True
+                    else:
+                        snap["errors"].append(f"기상청 AWS 관측: {near_aws[0]['name']} 최근 값 없음 (직전 값 유지)")
+                except Exception as e:
+                    snap["errors"].append(f"기상청 AWS 관측: {e} (직전 값 유지)")
+            if not got:
                 pw = (prev or {}).get("weather") or {}
                 at = pw.get("aws") or {}
-                if "AWS" in str(pw.get("source", "")) and at.get("time"):
-                    try:
-                        hh, mm = map(int, str(at["time"]).split(":"))
-                        age = (now.hour * 60 + now.minute - hh * 60 - mm) % 1440
-                    except ValueError:
-                        age = 999
-                    if age <= 40:
-                        w = snap.setdefault("weather", {})
-                        for k in ("temp", "wind_speed", "wind_dir", "source", "aws"):
-                            if pw.get(k) is not None:
-                                w[k] = pw[k]
+                w = snap.setdefault("weather", {})
+                if near_aws and at.get("id") == near_aws[0]["id"]:
+                    for k in ("temp", "wind_speed", "wind_dir", "source", "aws"):
+                        if pw.get(k) is not None:
+                            w[k] = pw[k]
+                else:                                # 받아 둔 값이 없으면 예보로 채우지 않고 비워 둔다
+                    w["temp"] = None
+                    w["source"] = ""
         else:
             try:
                 _apply_obs(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))

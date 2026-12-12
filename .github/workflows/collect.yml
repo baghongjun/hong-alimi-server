@@ -11,10 +11,14 @@ on:
         required: false
         default: "manual"
 
+concurrency:
+  group: collect
+  cancel-in-progress: false   # 오래 걸리는 수집은 끝까지 두고, 다음 것은 순서를 기다린다
+
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

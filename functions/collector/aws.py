@@ -69,23 +69,29 @@ def parse_latest(text):
 _cache = {}   # (지점, 분) → 결과 또는 오류: 같은 지점을 여러 양식장이 쓰면 한 번만 부른다
 
 
-BUDGET_S = 75            # 한 번 수집에서 AWS에 쓸 수 있는 전체 대기 시간 (넘으면 더 부르지 않는다)
-_spent = [0.0]
+READ_S = 180             # API허브는 가끔 아주 느리다(60초 넘게): 가장 가까운 지점 값을 받을 때까지 오래 기다린다
 
 
 def _get(params):
-    """API허브는 가끔 아주 느리다(60초 넘게). 한 번에 15초만 기다리고, 전체 예산을 넘으면 포기한다."""
-    if _spent[0] >= BUDGET_S:
-        raise RuntimeError("AWS 응답이 느려서 이번엔 건너뜀")
-    t0 = time.time()
-    try:
-        r = requests.get(URL, params=params, timeout=(4, 15))
-        r.raise_for_status()
-        return r
-    except requests.RequestException:
-        raise
-    finally:
-        _spent[0] += time.time() - t0
+    r = requests.get(URL, params=params, timeout=(5, READ_S))
+    r.raise_for_status()
+    return r
+
+
+def prefetch(key, stations, now):
+    """필요한 지점을 한꺼번에(동시에) 미리 받아 둔다. 느린 지점이 있어도 다른 양식장을 막지 않는다.
+    결과·오류는 fetch_latest 캐시에 들어가서, 나중에 양식장별로 부를 때 바로 쓴다."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(stn):
+        try:
+            fetch_latest(key, stn, now)
+        except Exception:
+            pass
+    ids = sorted(set(stations))
+    if ids:
+        with ThreadPoolExecutor(max_workers=min(8, len(ids))) as ex:
+            list(ex.map(one, ids))
 
 
 def fetch_latest(key, stn, now):
