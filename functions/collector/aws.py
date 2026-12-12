@@ -38,12 +38,6 @@ def nearest(lat, lon):
     return best if best and best[1] <= MAX_KM else None
 
 
-def nearby(lat, lon, n=3, max_km=40):
-    """가까운 순서로 최대 n곳 [(지점, 거리 km)]. 첫 곳이 값을 안 줄 때 다음 곳을 쓰려고."""
-    out = sorted(((s, distance_km(lat, lon, s["lat"], s["lon"])) for s in _stations()), key=lambda x: x[1])
-    return [x for x in out if x[1] <= max_km][:n] or ([out[0]] if out and out[0][1] <= MAX_KM else [])
-
-
 def _num(v):
     try:
         x = float(v)
