@@ -333,6 +333,23 @@ def _apply_sea_table_today(snap, table):
         w["hourly_source"] = sea["wave_source"] = "기상청 해상예보"
 
 
+def _drop_open_meteo(snap):
+    """화면에 보이는 값에서 Open-Meteo를 뺀다. 기상청(관측·예보)이 안 준 칸은 비워 둔다.
+    병 위험 계산에 쓰는 수온 예측(sst_daily)과 지난 3일 비(rain_3d)는 그대로 둔다."""
+    w = snap.get("weather") or {}
+    if str(w.get("source") or "") == "Open-Meteo":
+        for k in ("temp", "wind_speed", "wind_dir"):
+            w[k] = None
+        w["hourly_today"] = []
+        w["source"] = ""
+    sea = snap.get("sea") or {}
+    if not str(sea.get("wave_source") or "").startswith("기상청"):
+        sea["wave_today"] = {}
+    sea.pop("source", None)
+    daily = sea.get("forecast_daily") or {}
+    sea["forecast_daily"] = {d: e for d, e in daily.items() if str((e or {}).get("source") or "").startswith("기상청")}
+
+
 def build_snapshot(site_id, site=None, prev=None):
     """site를 주면 그 정보로(앱에서 추가한 양식장), 없으면 config.SITES에서 찾는다."""
     site = site or SITES[site_id]
@@ -393,9 +410,10 @@ def build_snapshot(site_id, site=None, prev=None):
     DATA_GO_KR_KEY = get_key()
     if DATA_GO_KR_KEY:
         try:
-            kma = fetchers.kma_short_forecast(DATA_GO_KR_KEY, site["lat"], site["lon"])
+            pk = ((prev or {}).get("weather") or {}).get("kma") or {}
+            kma = fetchers.kma_short_forecast(DATA_GO_KR_KEY, site["lat"], site["lon"], pk.get("grid"))
             _apply_kma(snap, kma, now, skip_temp=bool(aws.get_key()))   # 바람·파고는 기상청, 기온은 AWS 실측(없으면 Open-Meteo)
-            snap["weather"]["kma"] = {"grid": kma.get("grid"), "base": kma.get("base")}  # 원본은 크기 때문에 저장 안 함
+            snap["weather"]["kma"] = {"grid": kma.get("grid"), "base_grid": kma.get("base_grid"), "base": kma.get("base")}  # 원본은 크기 때문에 저장 안 함
         except Exception as e:
             snap["errors"].append(f"기상청 단기예보: {e}")
         # 10분 단위 AWS 관측(API허브): 있으면 기온·풍속을 이 값으로 쓴다. 1시간 단위 초단기실황은
@@ -544,6 +562,7 @@ def build_snapshot(site_id, site=None, prev=None):
     # 오류 글에 요청 주소가 들어 있으면 인증키가 섞이므로 가린다 (스냅샷은 누구나 읽을 수 있다)
     snap["errors"] = [re.sub(r"(?i)(servicekey|authkey|apikey)=[^&\s\"']+", r"\1=***", str(e)) for e in snap["errors"]]
 
+    _drop_open_meteo(snap)
     snap["risks"] = judge_risks(snap)
     return snap
 

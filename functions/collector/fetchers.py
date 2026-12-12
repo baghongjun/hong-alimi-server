@@ -90,9 +90,7 @@ def _kma_base_time(now=None):
     return now.strftime("%Y%m%d"), f"{h:02d}00"
 
 
-def kma_short_forecast(service_key, lat, lon):
-    """기상청 단기예보: TMP(기온), WSD(풍속), VEC(풍향), PCP(강수), WAV(파고, 바다 격자만)."""
-    nx, ny = latlon_to_kma_grid(lat, lon)
+def _kma_short_rows(service_key, nx, ny):
     base_date, base_time = _kma_base_time()
     r = _session.get(
         "https://apis.data.go.kr/1360000/VilageFcstInfoService_2.0/getVilageFcst",
@@ -110,7 +108,40 @@ def kma_short_forecast(service_key, lat, lon):
     for it in body["body"]["items"]["item"]:
         key = it["fcstDate"] + it["fcstTime"]
         rows.setdefault(key, {})[it["category"]] = it["fcstValue"]
-    return {"grid": [nx, ny], "base": base_date + base_time, "by_time": rows}
+    return rows, base_date + base_time
+
+
+def _has_wave(rows):
+    return any(v.get("WAV") not in (None, "") for v in rows.values())
+
+
+# 좌표 격자에서 가까운 순서로 둘러볼 칸 (한 칸 ≈ 5km, 최대 6칸 ≈ 30km)
+_NEAR_CELLS = sorted(((dx, dy) for dx in range(-6, 7) for dy in range(-6, 7)
+                      if (dx, dy) != (0, 0) and dx * dx + dy * dy <= 36),
+                     key=lambda t: (t[0] ** 2 + t[1] ** 2, t))
+
+
+def kma_short_forecast(service_key, lat, lon, sea_hint=None, max_tries=8):
+    """기상청 단기예보: TMP(기온), WSD(풍속), VEC(풍향), PCP(강수), WAV(파고, 바다 격자만).
+    좌표의 격자에 파고가 없으면(육지 쪽 격자) 가장 가까운 파고 있는 격자를 찾아 그 격자의 바람·파고를 쓴다.
+    sea_hint: 지난번에 찾은 격자 [nx, ny] (있으면 그곳부터 본다)."""
+    nx, ny = latlon_to_kma_grid(lat, lon)
+    rows, base = _kma_short_rows(service_key, nx, ny)
+    used = [nx, ny]
+    if not _has_wave(rows):
+        cands = []
+        if sea_hint and list(sea_hint) != [nx, ny]:
+            cands.append(tuple(sea_hint))
+        cands += [(nx + dx, ny + dy) for dx, dy in _NEAR_CELLS if (nx + dx, ny + dy) != tuple(sea_hint or ())]
+        for cx, cy in cands[:max_tries]:
+            try:
+                r2, _ = _kma_short_rows(service_key, cx, cy)
+            except Exception:
+                continue
+            if _has_wave(r2):
+                rows, used = r2, [cx, cy]
+                break
+    return {"grid": used, "base_grid": [nx, ny], "base": base, "by_time": rows}
 
 
 def kma_ultra_now(service_key, lat, lon, now):
