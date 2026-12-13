@@ -56,15 +56,28 @@ def load_jobs(db):
     return jobs
 
 
+MAX_RUN_S = 600          # 이 시간이 지나면 새 양식장 수집을 시작하지 않는다
+
+
 def main() -> int:
     db = init_db()
     if db is None:
         return 1
+    import time
+    started = time.time()
     jobs = load_jobs(db)
 
-    for site_id, site in jobs:
+    # 아직 한 번도 수집 안 된 새 양식장을 맨 앞에, 그다음 가장 오래 갱신 안 된 곳부터.
+    # 이번 실행이 시간 한도를 넘기면 남은 곳은 다음 실행(10분 뒤)이 이어서 한다.
+    prevs = {sid: db.collection("snapshots").document(sid).get().to_dict() for sid, _ in jobs}
+    jobs.sort(key=lambda j: str((prevs[j[0]] or {}).get("updated_at") or ""))
+
+    for n, (site_id, site) in enumerate(jobs):
+        if n and time.time() - started > MAX_RUN_S:
+            print(f"시간 한도({MAX_RUN_S}초)를 넘겨 남은 {len(jobs) - n}곳은 다음 실행에서 수집해요.")
+            break
         ref = db.collection("snapshots").document(site_id)
-        prev = ref.get().to_dict()              # 어제 받아 둔 물때 등을 다시 받지 않으려고
+        prev = prevs.get(site_id)               # 어제 받아 둔 물때 등을 다시 받지 않으려고
         snap = build_snapshot(site_id, site, prev)
         events = notify.current_events(snap)
         # 수집하는 동안 특보 알림 작업(warn_once)이 먼저 보냈을 수 있으니, 알림 상태는 지금 다시 읽는다
