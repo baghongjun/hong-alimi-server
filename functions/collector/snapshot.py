@@ -190,6 +190,7 @@ _SEA_OBS_TYPE = {"B": "해양기상부이", "C": "파고부이", "L": "등표", 
 def _apply_sea_obs(snap, obs, site):
     """바다 위 실측(부이·등표)으로 바람을, 수질측정소 수온이 없으면 수온을 채운다."""
     w = snap.setdefault("weather", {})
+    stamp = datetime.now(KST).isoformat(timespec="minutes")
     # 해상 바람: 가까운 해양기상부이·등표 실측을 따로 담는다 (조위관측소는 항구라 제외).
     # 육상 바람(wind_speed 등)은 AWS·초단기실황 그대로 두고, 앱이 둘을 나란히 보여 준다.
     near = sea_obs.nearest(obs, site["lat"], site["lon"], "ws", sea_obs.WAVE_MAX_KM, types=("B", "L", "C"))
@@ -203,6 +204,7 @@ def _apply_sea_obs(snap, obs, site):
         if o.get("gust") is not None:
             w["sea_wind_gust"] = o["gust"]
         w["sea_wind_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
+        w["sea_wind_at"] = stamp
     # 파고 실측: 가장 가까운 부이·등표의 값 (홈 파고 칸에 쓴다)
     wave = sea_obs.nearest(obs, site["lat"], site["lon"], "wh", sea_obs.WAVE_MAX_KM)
     if wave:
@@ -210,6 +212,27 @@ def _apply_sea_obs(snap, obs, site):
         sea = snap.setdefault("sea", {})
         sea["wave_obs"] = o["wh"]
         sea["wave_obs_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
+        sea["wave_obs_at"] = stamp
+
+
+def _keep_prev_sea_obs(snap, prev, now, hours=6):
+    """이번에 해양 관측을 못 받았으면 직전 스냅샷의 부이 바람·파고를 그대로 둔다 (6시간 안).
+    출처 글자에 측정 시각이 들어 있어 오래된 값인지 알 수 있다."""
+    def fresh(at):
+        try:
+            return (now - datetime.fromisoformat(at)).total_seconds() <= hours * 3600
+        except (TypeError, ValueError):
+            return False
+    pw, w = (prev or {}).get("weather") or {}, snap.setdefault("weather", {})
+    if w.get("sea_wind_speed") is None and pw.get("sea_wind_speed") is not None and fresh(pw.get("sea_wind_at")):
+        for k in ("sea_wind_speed", "sea_wind_dir", "sea_wind_gust", "sea_wind_src", "sea_wind_at"):
+            if pw.get(k) is not None:
+                w[k] = pw[k]
+    ps, sea = (prev or {}).get("sea") or {}, snap.setdefault("sea", {})
+    if sea.get("wave_obs") is None and ps.get("wave_obs") is not None and fresh(ps.get("wave_obs_at")):
+        for k in ("wave_obs", "wave_obs_src", "wave_obs_at"):
+            if ps.get(k) is not None:
+                sea[k] = ps[k]
 
 
 def _apply_sea_sst(snap, obs, site):
@@ -457,6 +480,7 @@ def build_snapshot(site_id, site=None, prev=None):
                 _apply_sea_obs(snap, sea_obs.fetch_all(sea_obs.get_key(), now), site)
             except Exception as e:
                 snap["errors"].append(f"기상청 해양 관측: {e}")
+        _keep_prev_sea_obs(snap, prev, now)
         if site.get("mid_sea_reg"):
             try:
                 _apply_mid(snap, fetchers.kma_mid_sea(DATA_GO_KR_KEY, site["mid_sea_reg"], now))
