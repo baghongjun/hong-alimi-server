@@ -187,6 +187,20 @@ def _apply_aws(snap, st, km, obs):
 _SEA_OBS_TYPE = {"B": "해양기상부이", "C": "파고부이", "L": "등표", "F": "연안방재", "N": "조위관측소", "J": "기상1호"}
 
 
+def _fresh_obs(o):
+    """전국 자료가 한 단계 옛 시각일 수 있어, 고른 부이만 최신으로 다시 받아 본다 (값이 있는 것만 바꾼다)."""
+    key = sea_obs.get_key()
+    if not key or not o.get("id"):
+        return o
+    new = sea_obs.fetch_one(key, o["id"], datetime.now(KST))
+    if new and new["tm"] > o["tm"]:
+        merged = dict(o)
+        for k in ("time", "tm", "wh", "wd", "ws", "gust"):
+            merged[k] = new[k]
+        return merged
+    return o
+
+
 def _apply_sea_obs(snap, obs, site):
     """바다 위 실측(부이·등표)으로 바람을, 수질측정소 수온이 없으면 수온을 채운다."""
     w = snap.setdefault("weather", {})
@@ -196,6 +210,7 @@ def _apply_sea_obs(snap, obs, site):
     near = sea_obs.nearest(obs, site["lat"], site["lon"], "ws", sea_obs.WAVE_MAX_KM, types=("B", "L", "C"))
     if near:
         o, km = near
+        o = _fresh_obs(o)
         w["sea_wind_speed"] = o["ws"]
         if o.get("wd") is not None and o["ws"] > 0:
             w["sea_wind_dir"] = wind_dir_name(o["wd"])
@@ -209,6 +224,7 @@ def _apply_sea_obs(snap, obs, site):
     wave = sea_obs.nearest(obs, site["lat"], site["lon"], "wh", sea_obs.WAVE_MAX_KM)
     if wave:
         o, km = wave
+        o = _fresh_obs(o)
         sea = snap.setdefault("sea", {})
         sea["wave_obs"] = o["wh"]
         sea["wave_obs_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"

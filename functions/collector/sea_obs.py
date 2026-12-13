@@ -66,7 +66,7 @@ def fetch_all(key, now):
             for _ in range(1):      # 전체 지점이라 느리고 504가 잦다 (수집 전체가 10분을 넘지 않게 한 번만)
                 try:
                     r = requests.get(URL, params={"tm": tm, "stn": 0, "help": 0, "authKey": key},
-                                     timeout=(5, 90))
+                                     timeout=(5, 40))
                     r.raise_for_status()
                     parsed = parse(r.text)
                     if parsed:
@@ -95,3 +95,20 @@ def nearest(obs, lat, lon, field, max_km, types=None):
         if d <= max_km and (best is None or d < best[1]):
             best = (o, d)
     return best
+
+
+def fetch_one(key, stn, now):
+    """부이 한 곳만 최신 관측을 다시 받는다. 전국 요청은 최신 시각에서 자주 504가 나지만
+    한 곳만 요청하면 바로 온다. 가장 최근 관측 행(없으면 None)."""
+    base = now.replace(minute=0 if now.minute < 30 else 30, second=0, microsecond=0)
+    for tm in (base, base - timedelta(minutes=30)):
+        try:
+            r = requests.get(URL, params={"tm": tm.strftime("%Y%m%d%H%M"), "stn": stn, "help": 0, "authKey": key},
+                             timeout=(4, 20))
+            r.raise_for_status()
+            row = parse(r.text).get(str(stn))
+            if row:
+                return row
+        except requests.RequestException:
+            pass
+    return None
