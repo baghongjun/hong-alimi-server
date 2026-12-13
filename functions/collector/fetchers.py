@@ -294,12 +294,29 @@ def _priority(w):
     return (w["preliminary"], 0 if w["kind"] == "풍랑" else 1, 0 if w["level"] == "경보" else 1, w["name"])
 
 
+_WIDE = {"12A20000": "서해중부전해상", "12A30000": "서해남부전해상", "12B10000": "남해서부전해상",
+         "12B20000": "남해동부전해상", "12C10000": "동해남부전해상", "12C20000": "동해중부전해상",
+         "12C30000": "동해북부전해상"}
+
+
+def _with_wide(keywords):
+    """특보 글에는 구역이 '동해중부전해상'(그 바다 전체)처럼 적히기도 한다. 이 양식장 구역이 속한 바다의 '전해상'도 같이 본다."""
+    from .sea_zones import SEA_ZONES
+    out = list(keywords)
+    for k in keywords:
+        wide = _WIDE.get(SEA_ZONES.get(k))
+        if wide and wide not in out:
+            out.append(wide)
+    return out
+
+
 def kma_warning_status(service_key, keywords=WARNING_AREA_KEYWORDS):
     """기상청 '특보 현황'(getPwnStatus) 중 양식장 구역에 걸린 것만, 풍랑을 맨 앞으로.
 
     반환: [{"name": "풍랑주의보", "kind": "풍랑", "level": "주의보", "preliminary": False,
             "areas": "전남중부서해앞바다", "all_areas": "...", "issued": "12월 10일 01:00"}, ...]
     """
+    keywords = _with_wide(keywords)
     out, seen = [], set()
     for it in _pwn_items(service_key):
         texts = [(it.get("t6"), False), (it.get("t7"), True)]
