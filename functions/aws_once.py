@@ -2,7 +2,7 @@
 
 - 양식장마다 가장 가까운 AWS 한 곳만 쓴다. 안 오면 그 지점의 직전 값을 그대로 둔다.
 - API허브가 느려도 오래 기다린다(여러 지점은 동시에). 전체 수집은 이 작업을 기다리지 않는다.
-- 바다 부이·등표 바람(wind_source)이 이미 들어 있으면 바람은 건드리지 않고 기온만 바꾼다.
+- 육상 바람은 AWS 값으로 갱신한다. (해상 바람은 부이 실측으로 따로 들어간다)
 - 값이 새로 왔을 때만 저장한다 (Firestore 쓰기 절약).
 """
 import sys
@@ -58,13 +58,9 @@ def main() -> int:
         if not w:
             continue
         upd = {}
-        for k in ("temp", "source", "aws"):
+        for k in ("temp", "source", "aws", "wind_speed", "wind_dir"):   # 육상 바람도 AWS 값
             if k in w:
                 upd[f"weather.{k}"] = w[k]
-        if not pw.get("wind_source"):             # 부이·등표 바람이 없을 때만 AWS 바람을 쓴다
-            for k in ("wind_speed", "wind_dir"):
-                if k in w:
-                    upd[f"weather.{k}"] = w[k]
         ref.update(upd)
         updated += 1
         print(f"[{site_id}] AWS {st['name']} {obs['time']} 기온 {obs.get('temp')} 풍속 {obs.get('wind10')} 반영")

@@ -190,16 +190,19 @@ _SEA_OBS_TYPE = {"B": "해양기상부이", "C": "파고부이", "L": "등표", 
 def _apply_sea_obs(snap, obs, site):
     """바다 위 실측(부이·등표)으로 바람을, 수질측정소 수온이 없으면 수온을 채운다."""
     w = snap.setdefault("weather", {})
-    # 바다 바람: 가까운 해양기상부이·등표가 있으면 육지 AWS 대신 쓴다 (조위관측소는 항구라 제외)
-    near = sea_obs.nearest(obs, site["lat"], site["lon"], "ws", sea_obs.WIND_MAX_KM, types=("B", "L"))
+    # 해상 바람: 가까운 해양기상부이·등표 실측을 따로 담는다 (조위관측소는 항구라 제외).
+    # 육상 바람(wind_speed 등)은 AWS·초단기실황 그대로 두고, 앱이 둘을 나란히 보여 준다.
+    near = sea_obs.nearest(obs, site["lat"], site["lon"], "ws", sea_obs.WAVE_MAX_KM, types=("B", "L", "C"))
     if near:
         o, km = near
-        w["wind_speed"] = o["ws"]
+        w["sea_wind_speed"] = o["ws"]
         if o.get("wd") is not None and o["ws"] > 0:
-            w["wind_dir"] = wind_dir_name(o["wd"])
+            w["sea_wind_dir"] = wind_dir_name(o["wd"])
+        else:
+            w.pop("sea_wind_dir", None)
         if o.get("gust") is not None:
-            w["wind_gust"] = o["gust"]
-        w["wind_source"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
+            w["sea_wind_gust"] = o["gust"]
+        w["sea_wind_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
     # 파고 실측: 가장 가까운 부이·등표의 값 (홈 파고 칸에 쓴다)
     wave = sea_obs.nearest(obs, site["lat"], site["lon"], "wh", sea_obs.WAVE_MAX_KM)
     if wave:
