@@ -48,16 +48,17 @@ def main() -> int:
         return 1
     now = datetime.now(KST)
 
-    todo = []                                     # (site_id, 지점, 거리)
+    todo = []                                     # (site_id, [(지점, 거리)...]) 가까운 순서, 뒤는 예비
     for site_id, site in load_jobs(db):
         s = site or SITES.get(site_id) or {}
         if "lat" not in s or "lon" not in s:
             continue
-        n = aws.nearest(s["lat"], s["lon"])
-        if n:
-            todo.append((site_id, n[0], n[1]))
+        cands = aws.nearest_n(s["lat"], s["lon"])
+        if cands:
+            todo.append((site_id, cands))
     # 지점마다 동시에 받아서, 오는 대로 바로 저장한다. 느린 지점(504가 잦은 곳)이 있어도
     # 다른 양식장 갱신을 기다리게 하지 않고, 정해진 시간(DEADLINE_S)이 지나면 그 지점은 직전 값을 둔 채 끝낸다.
+    # 가장 가까운 지점이 안 오면 가까운 다른 지점(25km 안)의 값으로 대신한다.
     import queue
     import threading
     import time
@@ -70,25 +71,42 @@ def main() -> int:
         except Exception as e:
             results.put((stn, None, e))
 
-    stations = sorted({st["id"] for _, st, _ in todo})
+    stations = sorted({st["id"] for _, cands in todo for st, _ in cands})
     for stn in stations:
         threading.Thread(target=work, args=(stn,), daemon=True).start()
 
+    done = {}                                     # 지점 → ("ok", obs) / ("none", None) / ("err", 오류)
+    saved = set()                                 # 이미 저장한 양식장
     updated, got, t0 = 0, 0, time.time()
+
+    def settle():
+        """아직 저장 안 한 양식장마다, 가까운 지점부터 값이 온 첫 번째를 쓴다. 앞 지점이 아직 오는 중이면 기다린다."""
+        nonlocal updated
+        for site_id, cands in todo:
+            if site_id in saved:
+                continue
+            for st, km in cands:
+                r = done.get(st["id"])
+                if r is None:
+                    break                         # 이 지점이 아직 안 왔다 → 뒤 지점으로 넘어가지 않고 기다린다
+                if r[0] == "ok":
+                    saved.add(site_id)
+                    updated += _save(db, site_id, st, km, r[1])
+                    break
+                print(f"[{site_id}] AWS {st['name']} " + ("최근 값 없음" if r[0] == "none" else f"못 받음: {r[1]}"))
+
     while got < len(stations) and time.time() - t0 < DEADLINE_S:
         try:
             stn, obs, err = results.get(timeout=2)
         except queue.Empty:
             continue
         got += 1
-        for site_id, st, km in [t for t in todo if t[1]["id"] == stn]:
-            if err is not None:
-                print(f"[{site_id}] AWS {st['name']} 못 받음: {err} (직전 값 유지)")
-                continue
-            if not obs:
-                print(f"[{site_id}] AWS {st['name']} 최근 값 없음 (직전 값 유지)")
-                continue
-            updated += _save(db, site_id, st, km, obs)
+        done[stn] = ("err", err) if err is not None else (("ok", obs) if obs else ("none", None))
+        settle()
+    # 시간이 다 됐다: 안 온 지점은 실패로 보고, 예비 지점이 있으면 그 값으로 마무리
+    for stn in stations:
+        done.setdefault(stn, ("err", "시간 초과"))
+    settle()
     late = len(stations) - got
     if late:
         print(f"{late}곳은 {DEADLINE_S}초 안에 못 받아 직전 값을 유지했어요")
