@@ -66,7 +66,7 @@ def fetch_all(key, now):
             for _ in range(1):      # 전체 지점이라 느리고 504가 잦다 (수집 전체가 10분을 넘지 않게 한 번만)
                 try:
                     r = requests.get(URL, params={"tm": tm, "stn": 0, "help": 0, "authKey": key},
-                                     timeout=(5, 40))
+                                     timeout=(5, 25))
                     r.raise_for_status()
                     parsed = parse(r.text)
                     if parsed:
@@ -98,6 +98,8 @@ def nearest(obs, lat, lon, field, max_km, types=None):
 
 
 _one_cache = {}
+_spent = 0.0          # 이번 실행에서 부이를 따로 받느라 쓴 시간(초)
+BUDGET_S = 60         # 이 시간을 넘기면 남은 부이는 받지 않고 직전 값을 쓴다 (수집 전체가 길어지지 않게)
 
 
 def fetch_one(key, stn, now):
@@ -106,8 +108,12 @@ def fetch_one(key, stn, now):
     같은 실행 안에서는 부이마다 한 번만 받는다."""
     base = now.replace(minute=0 if now.minute < 30 else 30, second=0, microsecond=0)
     ck = (str(stn), base)
+    global _spent
     if ck in _one_cache:
         return _one_cache[ck]
+    if _spent >= BUDGET_S:
+        return None
+    t0 = time.time()
     found = None
     for tm in (base, base - timedelta(minutes=30)):
         for _ in range(2):
@@ -121,6 +127,7 @@ def fetch_one(key, stn, now):
                 time.sleep(1)
         if found:
             break
+    _spent += time.time() - t0
     _one_cache[ck] = found
     return found
 
