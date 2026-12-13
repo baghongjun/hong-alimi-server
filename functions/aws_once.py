@@ -14,6 +14,30 @@ from collector.config import SITES
 from collector.fetchers import KST
 
 
+DEADLINE_S = 100          # 이 시간이 지나도 안 오는 지점은 기다리지 않는다 (다음 실행에서 다시 시도)
+
+
+def _save(db, site_id, st, km, obs) -> int:
+    """새 값일 때만 그 양식장의 기온·육상 바람을 저장한다. 저장했으면 1."""
+    ref = db.collection("snapshots").document(site_id)
+    prev = ref.get().to_dict()
+    if not prev:
+        return 0
+    pw = prev.get("weather") or {}
+    if (pw.get("aws") or {}).get("id") == st["id"] and (pw.get("aws") or {}).get("time") == obs["time"]:
+        return 0                                  # 이미 반영된 값
+    from collector.snapshot import _apply_aws
+    tmp = {"weather": {}}
+    _apply_aws(tmp, st, km, obs)
+    w = tmp["weather"]
+    if not w:
+        return 0
+    upd = {f"weather.{k}": w[k] for k in ("temp", "source", "aws", "wind_speed", "wind_dir") if k in w}
+    ref.update(upd)
+    print(f"[{site_id}] AWS {st['name']} {obs['time']} 기온 {obs.get('temp')} 풍속 {obs.get('wind10')} 반영")
+    return 1
+
+
 def main() -> int:
     db = init_db()
     if db is None:
@@ -32,38 +56,42 @@ def main() -> int:
         n = aws.nearest(s["lat"], s["lon"])
         if n:
             todo.append((site_id, n[0], n[1]))
-    aws.prefetch(key, [st["id"] for _, st, _ in todo], now)
+    # 지점마다 동시에 받아서, 오는 대로 바로 저장한다. 느린 지점(504가 잦은 곳)이 있어도
+    # 다른 양식장 갱신을 기다리게 하지 않고, 정해진 시간(DEADLINE_S)이 지나면 그 지점은 직전 값을 둔 채 끝낸다.
+    import queue
+    import threading
+    import time
 
-    updated = 0
-    for site_id, st, km in todo:
+    results = queue.Queue()
+
+    def work(stn):
         try:
-            obs = aws.fetch_latest(key, st["id"], now)
+            results.put((stn, aws.fetch_latest(key, stn, now), None))
         except Exception as e:
-            print(f"[{site_id}] AWS {st['name']} 못 받음: {e} (직전 값 유지)")
+            results.put((stn, None, e))
+
+    stations = sorted({st["id"] for _, st, _ in todo})
+    for stn in stations:
+        threading.Thread(target=work, args=(stn,), daemon=True).start()
+
+    updated, got, t0 = 0, 0, time.time()
+    while got < len(stations) and time.time() - t0 < DEADLINE_S:
+        try:
+            stn, obs, err = results.get(timeout=2)
+        except queue.Empty:
             continue
-        if not obs:
-            print(f"[{site_id}] AWS {st['name']} 최근 값 없음 (직전 값 유지)")
-            continue
-        ref = db.collection("snapshots").document(site_id)
-        prev = ref.get().to_dict()
-        if not prev:
-            continue
-        pw = prev.get("weather") or {}
-        if (pw.get("aws") or {}).get("id") == st["id"] and (pw.get("aws") or {}).get("time") == obs["time"]:
-            continue                              # 이미 반영된 값
-        from collector.snapshot import _apply_aws
-        tmp = {"weather": {}}
-        _apply_aws(tmp, st, km, obs)
-        w = tmp["weather"]
-        if not w:
-            continue
-        upd = {}
-        for k in ("temp", "source", "aws", "wind_speed", "wind_dir"):   # 육상 바람도 AWS 값
-            if k in w:
-                upd[f"weather.{k}"] = w[k]
-        ref.update(upd)
-        updated += 1
-        print(f"[{site_id}] AWS {st['name']} {obs['time']} 기온 {obs.get('temp')} 풍속 {obs.get('wind10')} 반영")
+        got += 1
+        for site_id, st, km in [t for t in todo if t[1]["id"] == stn]:
+            if err is not None:
+                print(f"[{site_id}] AWS {st['name']} 못 받음: {err} (직전 값 유지)")
+                continue
+            if not obs:
+                print(f"[{site_id}] AWS {st['name']} 최근 값 없음 (직전 값 유지)")
+                continue
+            updated += _save(db, site_id, st, km, obs)
+    late = len(stations) - got
+    if late:
+        print(f"{late}곳은 {DEADLINE_S}초 안에 못 받아 직전 값을 유지했어요")
     print(f"AWS 확인 완료 · {updated}곳 갱신")
     return 0
 
