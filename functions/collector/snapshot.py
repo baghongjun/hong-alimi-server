@@ -112,6 +112,8 @@ def _apply_kma(snap, kma, now, skip_temp=False):
         w["wind_speed"] = _f(cur["WSD"])
     if _f(cur.get("VEC")) is not None:
         w["wind_dir"] = wind_dir_name(_f(cur["VEC"]))
+    if _f(cur.get("SKY")) is not None:
+        w["sky"] = int(_f(cur["SKY"]))                   # 하늘상태: 1 맑음, 3 구름많음, 4 흐림
     today = now.strftime("%Y%m%d")
     hourly = [{"time": f"{k[8:10]}:00", "wind_speed": _f(rows[k].get("WSD"))}
               for k in keys if k.startswith(today) and k[8:10] in ("06", "09", "12", "15", "18")
