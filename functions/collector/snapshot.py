@@ -153,6 +153,14 @@ def _apply_obs(snap, obs):
     """초단기실황(관측)이 있으면 지금 기온·바람은 관측값으로 덮는다. 값이 이상하면(-50 이하 등) 쓰지 않는다."""
     v = obs.get("values") or {}
     w = snap.setdefault("weather", {})
+    # 지금 내리는 비/눈: 강수형태 PTY(0 없음, 1 비, 2 비/눈, 3 눈, 5 빗방울, 6 빗방울눈날림, 7 눈날림), 1시간 강수량 RN1
+    pty = _f(v.get("PTY"))
+    if pty is not None:
+        w["precip_type"] = int(pty)
+        w["precip_at"] = obs.get("time")
+        rn = _f(v.get("RN1"))
+        if rn is not None and rn >= 0:
+            w["precip_1h"] = rn
     t = _f(v.get("T1H"))
     if t is None or t <= -50 or t >= 60:
         return
