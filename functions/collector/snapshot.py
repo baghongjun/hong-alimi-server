@@ -221,7 +221,7 @@ def _sea_near(obs, site, field, types):
                 return got
         except Exception:
             pass
-    near = sea_obs.nearest(obs or {}, site["lat"], site["lon"], field, sea_obs.WAVE_MAX_KM, types=types)
+    near = sea_obs.nearest(obs or {}, site["lat"], site["lon"], field, sea_obs.WAVE_MAX_KM, types=types, strict=True)
     return (_fresh_obs(near[0]), near[1]) if near else None
 
 

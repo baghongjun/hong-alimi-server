@@ -85,15 +85,18 @@ def fetch_all(key, now):
     return _cache[ck]
 
 
-def nearest(obs, lat, lon, field, max_km, types=None):
-    """field 값이 있는 가장 가까운 지점 → (관측, 거리 km) 또는 None."""
+def nearest(obs, lat, lon, field, max_km, types=None, strict=False):
+    """field 값이 있는 가장 가까운 지점 → (관측, 거리 km) 또는 None.
+    strict: 값이 없어도 가장 가까운 지점만 본다 (그 지점에 값이 없으면 None, 더 먼 지점으로 대신하지 않는다)."""
     best = None
     for o in obs.values():
-        if o.get(field) is None or (types and o["tp"] not in types):
+        if (not strict and o.get(field) is None) or (types and o["tp"] not in types):
             continue
         d = distance_km(lat, lon, o["lat"], o["lon"])
         if d <= max_km and (best is None or d < best[1]):
             best = (o, d)
+    if strict and best and best[0].get(field) is None:
+        return None
     return best
 
 
@@ -146,8 +149,8 @@ def _buoys():
     return _BUOYS
 
 
-def nearest_fresh(key, now, lat, lon, field, max_km, types, tries=3):
-    """가까운 순서로 부이를 한 곳씩 최신 관측으로 받아, field 값이 있는 첫 번째를 돌려준다 → (관측, 거리 km) 또는 None.
+def nearest_fresh(key, now, lat, lon, field, max_km, types, tries=1):
+    """가장 가까운 부이만 최신 관측으로 받아, field 값이 있으면 돌려준다 (없으면 더 먼 부이로 대신하지 않는다) → (관측, 거리 km) 또는 None.
     전국 요청(fetch_all)이 실패해도 동작하고, 어느 지역 양식장이든 자기 부이를 따로 받는다."""
     cands = sorted(
         ((distance_km(lat, lon, b["lat"], b["lon"]), b) for b in _buoys() if b["tp"] in types),
