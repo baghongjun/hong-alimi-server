@@ -151,11 +151,10 @@ def _apply_kma(snap, kma, now, skip_temp=False):
         e["source"] = "기상청"
 
 
-def _apply_obs(snap, obs):
-    """초단기실황(관측)이 있으면 지금 기온·바람은 관측값으로 덮는다. 값이 이상하면(-50 이하 등) 쓰지 않는다."""
+def _apply_precip(snap, obs):
+    """지금 내리는 비/눈: 강수형태 PTY(0 없음, 1 비, 2 비/눈, 3 눈, 5 빗방울, 6 빗방울눈날림, 7 눈날림), 1시간 강수량 RN1"""
     v = obs.get("values") or {}
     w = snap.setdefault("weather", {})
-    # 지금 내리는 비/눈: 강수형태 PTY(0 없음, 1 비, 2 비/눈, 3 눈, 5 빗방울, 6 빗방울눈날림, 7 눈날림), 1시간 강수량 RN1
     pty = _f(v.get("PTY"))
     if pty is not None:
         w["precip_type"] = int(pty)
@@ -163,6 +162,13 @@ def _apply_obs(snap, obs):
         rn = _f(v.get("RN1"))
         if rn is not None and rn >= 0:
             w["precip_1h"] = rn
+
+
+def _apply_obs(snap, obs):
+    """초단기실황(관측)이 있으면 지금 기온·바람은 관측값으로 덮는다. 값이 이상하면(-50 이하 등) 쓰지 않는다."""
+    v = obs.get("values") or {}
+    w = snap.setdefault("weather", {})
+    _apply_precip(snap, obs)
     t = _f(v.get("T1H"))
     if t is None or t <= -50 or t >= 60:
         return
@@ -515,6 +521,11 @@ def build_snapshot(site_id, site=None, prev=None):
             else:                                    # 받아 둔 AWS 값이 한 번도 없으면 예보로 채우지 않고 비워 둔다
                 w["temp"] = None
                 w["source"] = ""
+            # 비·눈 여부는 AWS 값에 없어 초단기실황(1시간 단위)에서 받는다
+            try:
+                _apply_precip(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))
+            except Exception as e:
+                snap["errors"].append(f"기상청 초단기실황(강수): {e}")
         else:
             try:
                 _apply_obs(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))
