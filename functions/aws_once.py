@@ -27,9 +27,8 @@ def _save(db, site_id, st, km, obs) -> int:
     if (pw.get("aws") or {}).get("id") == st["id"] and (pw.get("aws") or {}).get("time") == obs["time"]:
         return 0                                  # 이미 반영된 값
     from collector.snapshot import _apply_aws
-    # 비/눈 종류 판단에 초단기실황(기상청)이 정한 직전 종류를 참고한다 (AWS가 정한 값은 참고하지 않음)
-    kma_t = None if str(pw.get("precip_src", "")).startswith("AWS") else pw.get("precip_type")
-    tmp = {"weather": {"precip_type": kma_t}}
+    # 눈은 초단기실황(기상청)이 정한 강수형태로만 본다 (전체 수집이 precip_kma 에 남겨 둔다)
+    tmp = {"weather": {"precip_type": pw.get("precip_kma")}}
     _apply_aws(tmp, st, km, obs)
     w = tmp["weather"]
     if not w:

@@ -180,27 +180,20 @@ def _apply_obs(snap, obs):
     w["source"] = f"기상청 실황 {obs['time']}"
 
 
-def aws_precip(obs, prev_type=None):
-    """AWS 1분 관측으로 지금 비·눈이 오는지 → 강수형태(0 없음, 1 비, 2 비/눈, 3 눈) 또는 모르면 None.
-    강수감지기(RE)가 있으면 그것으로, 없으면 15분 강수량으로 판단한다.
-    비/눈 구분: 초단기실황이 눈·진눈깨비라고 했으면 그대로, 아니면 기온으로 (1℃ 이하 눈, 2.5℃ 이하 비/눈)."""
+def aws_precip(obs, kma_type=None):
+    """지금 비·눈 → 강수형태(0 없음, 1 비, 2 비/눈, 3 눈) 또는 모르면 None.
+    - 눈: 기상청 초단기실황의 강수형태로만 본다 (눈 3·7 → 눈, 비/눈 2·6 → 비/눈).
+    - 비: AWS 강수감지(RE)로 본다. 감지기가 없는 지점은 15분 강수량이 있으면 비로 본다."""
+    if kma_type in (3, 7):
+        return 3
+    if kma_type in (2, 6):
+        return 2
     re_, rn = obs.get("re"), obs.get("rn15")
     if re_ is not None and re_ >= 0:
-        wet = re_ >= 1
-    elif rn is not None and rn >= 0:
-        wet = rn > 0
-    else:
-        return None
-    if not wet:
-        return 0
-    if prev_type in (2, 3, 6, 7):
-        return {6: 2, 7: 3}.get(prev_type, prev_type)
-    ta = obs.get("temp")
-    if ta is not None and ta <= 1.0:
-        return 3
-    if ta is not None and ta <= 2.5:
-        return 2
-    return 1
+        return 1 if re_ >= 1 else 0
+    if rn is not None and rn >= 0:
+        return 1 if rn > 0 else 0
+    return None
 
 
 def _apply_aws(snap, st, km, obs):
@@ -556,12 +549,12 @@ def build_snapshot(site_id, site=None, prev=None):
                 snap["errors"].append(f"기상청 초단기실황(강수): {e}")
             # AWS(2분마다)가 판단한 비·눈 여부가 있으면 그것이 더 최신이라 그대로 둔다.
             # 초단기실황은 비·눈 종류를 정할 때만 참고한다(눈·진눈깨비면 AWS 쪽 종류를 바꾼다).
-            if str(pw.get("precip_src", "")).startswith("AWS") and pw.get("precip_type") is not None:
-                kma_t = w.get("precip_type")
-                pt = pw["precip_type"]
-                if pt and kma_t in (2, 3, 6, 7):
-                    pt = {6: 2, 7: 3}.get(kma_t, kma_t)
-                w["precip_type"] = pt
+            # 눈·비/눈은 초단기실황 그대로 두고, 비 여부만 AWS 판단을 쓴다.
+            kma_t = w.get("precip_type")
+            w["precip_kma"] = kma_t
+            if kma_t not in (2, 3, 6, 7) and str(pw.get("precip_src", "")).startswith("AWS") \
+                    and pw.get("precip_type") is not None:
+                w["precip_type"] = pw["precip_type"]
                 w["precip_at"] = pw.get("precip_at")
                 w["precip_src"] = pw["precip_src"]
         else:
