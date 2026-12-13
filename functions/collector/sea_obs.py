@@ -14,6 +14,7 @@ from .stations import distance_km
 
 URL = "https://apihub.kma.go.kr/api/typ01/url/sea_obs.php"
 SST_MAX_KM = 80      # 수온은 천천히 변하지만 바다마다 달라서 너무 먼 부이 값은 쓰지 않는다
+WAVE_MAX_KM = 120    # 파고 실측: 가장 가까운 부이를 쓴다 (너무 멀면 쓰지 않는다)
 WIND_MAX_KM = 10     # 바다 바람 실측: 이 안에 부이·등표가 있으면 육지 AWS 대신 쓴다 (멀면 각 지역 AWS 바람)
 
 _cache = {}

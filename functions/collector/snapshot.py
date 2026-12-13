@@ -200,6 +200,13 @@ def _apply_sea_obs(snap, obs, site):
         if o.get("gust") is not None:
             w["wind_gust"] = o["gust"]
         w["wind_source"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
+    # 파고 실측: 가장 가까운 부이·등표의 값 (홈 파고 칸에 쓴다)
+    wave = sea_obs.nearest(obs, site["lat"], site["lon"], "wh", sea_obs.WAVE_MAX_KM)
+    if wave:
+        o, km = wave
+        sea = snap.setdefault("sea", {})
+        sea["wave_obs"] = o["wh"]
+        sea["wave_obs_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
 
 
 def _apply_sea_sst(snap, obs, site):
