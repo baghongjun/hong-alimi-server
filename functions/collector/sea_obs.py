@@ -97,18 +97,29 @@ def nearest(obs, lat, lon, field, max_km, types=None):
     return best
 
 
+_one_cache = {}
+
+
 def fetch_one(key, stn, now):
     """부이 한 곳만 최신 관측을 다시 받는다. 전국 요청은 최신 시각에서 자주 504가 나지만
-    한 곳만 요청하면 바로 온다. 가장 최근 관측 행(없으면 None)."""
+    한 곳만 요청하면 대개 바로 온다(가끔 실패해서 몇 번 다시 시도). 가장 최근 관측 행(없으면 None).
+    같은 실행 안에서는 부이마다 한 번만 받는다."""
     base = now.replace(minute=0 if now.minute < 30 else 30, second=0, microsecond=0)
+    ck = (str(stn), base)
+    if ck in _one_cache:
+        return _one_cache[ck]
+    found = None
     for tm in (base, base - timedelta(minutes=30)):
-        try:
-            r = requests.get(URL, params={"tm": tm.strftime("%Y%m%d%H%M"), "stn": stn, "help": 0, "authKey": key},
-                             timeout=(4, 20))
-            r.raise_for_status()
-            row = parse(r.text).get(str(stn))
-            if row:
-                return row
-        except requests.RequestException:
-            pass
-    return None
+        for _ in range(3):
+            try:
+                r = requests.get(URL, params={"tm": tm.strftime("%Y%m%d%H%M"), "stn": stn, "help": 0, "authKey": key},
+                                 timeout=(4, 20))
+                r.raise_for_status()
+                found = parse(r.text).get(str(stn))
+                break               # 응답이 왔으면(자료가 비어 있어도) 이 시각은 끝
+            except requests.RequestException:
+                time.sleep(1)
+        if found:
+            break
+    _one_cache[ck] = found
+    return found
