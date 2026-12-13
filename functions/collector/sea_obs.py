@@ -128,7 +128,8 @@ def fetch_one(key, stn, now):
         if found:
             break
     _spent += time.time() - t0
-    _one_cache[ck] = found
+    if found:                       # 실패(None)는 저장하지 않아 다시 시도할 수 있게 한다
+        _one_cache[ck] = found
     return found
 
 
@@ -155,6 +156,8 @@ def nearest_fresh(key, now, lat, lon, field, max_km, types, tries=3):
         if km > max_km:
             break
         row = fetch_one(key, b["id"], now)
+        if row is None:             # 받기 실패 → 더 먼 부이로 넘어가기 전에 가장 가까운 곳을 한 번 더
+            row = fetch_one(key, b["id"], now)
         if row and row.get(field) is not None:
             return row, km
     return None
