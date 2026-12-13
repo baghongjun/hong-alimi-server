@@ -117,14 +117,16 @@ def parse_mid(html, today):
     text = re.sub(r"<[^>]+>", "|", html)
     text = re.sub(r"\s+", " ", text)
     out = {}
-    for mo, day, lo, hi in re.findall(
-            r"(\d{1,2})\. (\d{1,2})\([^)]*\)[^|]*\|\s*날씨:[^|]*?최저파고:\s*([\d.]+)m,\s*최고파고:\s*([\d.]+)m", text):
+    for mo, day, part, lo, hi in re.findall(
+            r"(\d{1,2})\. (\d{1,2})\([^)]*\)\s*(오전|오후)?[^|]*\|\s*날씨:[^|]*?최저파고:\s*([\d.]+)m,\s*최고파고:\s*([\d.]+)m", text):
         year = today.year + (1 if int(mo) < today.month - 6 else 0)
         d = f"{year}-{int(mo):02d}-{int(day):02d}"
         e = out.setdefault(d, {"wave_min": float(lo), "wave_max": float(hi),
                                "wind_min": None, "wind_max": None, "mid": True})
         e["wave_min"] = min(e["wave_min"], float(lo))
         e["wave_max"] = max(e["wave_max"], float(hi))
+        if part:                      # 오전·오후로 나뉜 날은 따로도 보관 (풍속은 중기에 없다)
+            e["am" if part == "오전" else "pm"] = {"wind": None, "wave": (float(lo), float(hi))}
     return out
 
 

@@ -362,6 +362,14 @@ def _apply_sea_table(snap, table):
             e["wind_min"] = e["wind_max"] = None
         e["storm"] = _storm_level(e.get("wave_max"), [wm, wm] if wm is not None else [])
         e["source"] = "기상청 중기" if t.get("mid") else "기상청 해상예보"
+        # 오전·오후로 나뉜 날만 따로 담는다. 안 나뉜 날은 앱이 '종일'로 보여 준다.
+        for part in ("am", "pm"):
+            p = t.get(part)
+            if p:
+                (wl, wh), (vl, vh) = (p.get("wind") or (None, None)), (p.get("wave") or (None, None))
+                e[part] = {"wave_min": vl, "wave_max": vh, "wind_min": wl, "wind_max": wh}
+            else:
+                e.pop(part, None)
     _apply_sea_table_today(snap, table)
 
 
