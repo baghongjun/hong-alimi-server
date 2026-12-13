@@ -464,8 +464,8 @@ def build_snapshot(site_id, site=None, prev=None):
         if snap.get("weather", {}).get("hourly_source") != "기상청 해상예보":
             snap.get("weather", {}).pop("hourly_today", None)
         try:
-            kw = site.get("warning_keywords") or fetchers.WARNING_AREA_KEYWORDS
-            snap["warnings"] = fetchers.kma_warning_status(DATA_GO_KR_KEY, tuple(kw))
+            snap["warnings"] = fetchers.kma_warning_status(
+                DATA_GO_KR_KEY, fetchers.site_warning_keywords(site))
         except Exception as e:
             snap["errors"].append(f"기상특보: {e}")
         # 물때는 하루치 예보라, 오늘 이미 받아 둔 값이 있으면 다시 요청하지 않는다

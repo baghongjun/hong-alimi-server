@@ -232,6 +232,16 @@ def kma_mid_sea(service_key, reg_id, now):
 WARNING_AREA_KEYWORDS = ("신안", "전남중부서해앞바다", "서해남부")
 
 
+def site_warning_keywords(site):
+    """이 양식장에 걸리는 특보를 고를 때 쓸 구역 글자.
+    구역이 확정돼 있으면 그 구역 이름만 쓴다. ('서해남부'처럼 넓은 글자를 같이 쓰면
+    서해남부북쪽바깥먼바다 같은 먼바다 특보까지 잘못 걸린다.)"""
+    site = site or {}
+    if site.get("warning_zone_name"):
+        return (site["warning_zone_name"],)
+    return tuple(site.get("warning_keywords") or WARNING_AREA_KEYWORDS)
+
+
 _PWN_CACHE = {}
 
 

@@ -11,7 +11,7 @@ from firebase_admin import messaging
 from collect_once import init_db, load_jobs
 from collector import notify, warn_map
 from collector.config import get_key
-from collector.fetchers import WARNING_AREA_KEYWORDS, kma_warning_status
+from collector.fetchers import kma_warning_status, site_warning_keywords
 
 
 def main() -> int:
@@ -35,7 +35,7 @@ def main() -> int:
             continue
         if wmap and prev.get("warning_map") != wmap:
             ref.update({"warning_map": wmap})
-        kw = tuple((site or {}).get("warning_keywords") or WARNING_AREA_KEYWORDS)
+        kw = site_warning_keywords(site)
         try:
             warnings = kma_warning_status(key, kw)
         except Exception as e:          # 조회 실패면 아무것도 바꾸지 않는다
