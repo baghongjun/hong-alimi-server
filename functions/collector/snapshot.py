@@ -180,6 +180,29 @@ def _apply_obs(snap, obs):
     w["source"] = f"기상청 실황 {obs['time']}"
 
 
+def aws_precip(obs, prev_type=None):
+    """AWS 1분 관측으로 지금 비·눈이 오는지 → 강수형태(0 없음, 1 비, 2 비/눈, 3 눈) 또는 모르면 None.
+    강수감지기(RE)가 있으면 그것으로, 없으면 15분 강수량으로 판단한다.
+    비/눈 구분: 초단기실황이 눈·진눈깨비라고 했으면 그대로, 아니면 기온으로 (1℃ 이하 눈, 2.5℃ 이하 비/눈)."""
+    re_, rn = obs.get("re"), obs.get("rn15")
+    if re_ is not None and re_ >= 0:
+        wet = re_ >= 1
+    elif rn is not None and rn >= 0:
+        wet = rn > 0
+    else:
+        return None
+    if not wet:
+        return 0
+    if prev_type in (2, 3, 6, 7):
+        return {6: 2, 7: 3}.get(prev_type, prev_type)
+    ta = obs.get("temp")
+    if ta is not None and ta <= 1.0:
+        return 3
+    if ta is not None and ta <= 2.5:
+        return 2
+    return 1
+
+
 def _apply_aws(snap, st, km, obs):
     """AWS 10분 관측으로 지금 기온·풍속·풍향을 덮는다. 값이 없는 항목은 그대로 둔다."""
     if not obs:
@@ -198,6 +221,11 @@ def _apply_aws(snap, st, km, obs):
         # '실황'이 들어가야 앱이 "… 기준"으로 보여준다
         w["source"] = f"기상청 실황(AWS {st['name']} {obs['time']}, {km:.0f}km)"
         w["aws"] = {"id": st["id"], "name": st["name"], "km": round(km, 1), "time": obs["time"]}
+    pt = aws_precip(obs, w.get("precip_type"))
+    if pt is not None:
+        w["precip_type"] = pt
+        w["precip_at"] = obs["time"]
+        w["precip_src"] = f"AWS {st['name']}"
 
 
 _SEA_OBS_TYPE = {"B": "해양기상부이", "C": "파고부이", "L": "등표", "F": "연안방재", "N": "조위관측소", "J": "기상1호"}
@@ -526,6 +554,16 @@ def build_snapshot(site_id, site=None, prev=None):
                 _apply_precip(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))
             except Exception as e:
                 snap["errors"].append(f"기상청 초단기실황(강수): {e}")
+            # AWS(2분마다)가 판단한 비·눈 여부가 있으면 그것이 더 최신이라 그대로 둔다.
+            # 초단기실황은 비·눈 종류를 정할 때만 참고한다(눈·진눈깨비면 AWS 쪽 종류를 바꾼다).
+            if str(pw.get("precip_src", "")).startswith("AWS") and pw.get("precip_type") is not None:
+                kma_t = w.get("precip_type")
+                pt = pw["precip_type"]
+                if pt and kma_t in (2, 3, 6, 7):
+                    pt = {6: 2, 7: 3}.get(kma_t, kma_t)
+                w["precip_type"] = pt
+                w["precip_at"] = pw.get("precip_at")
+                w["precip_src"] = pw["precip_src"]
         else:
             try:
                 _apply_obs(snap, fetchers.kma_ultra_now(DATA_GO_KR_KEY, site["lat"], site["lon"], now))

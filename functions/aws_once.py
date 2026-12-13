@@ -27,12 +27,15 @@ def _save(db, site_id, st, km, obs) -> int:
     if (pw.get("aws") or {}).get("id") == st["id"] and (pw.get("aws") or {}).get("time") == obs["time"]:
         return 0                                  # 이미 반영된 값
     from collector.snapshot import _apply_aws
-    tmp = {"weather": {}}
+    # 비/눈 종류 판단에 초단기실황(기상청)이 정한 직전 종류를 참고한다 (AWS가 정한 값은 참고하지 않음)
+    kma_t = None if str(pw.get("precip_src", "")).startswith("AWS") else pw.get("precip_type")
+    tmp = {"weather": {"precip_type": kma_t}}
     _apply_aws(tmp, st, km, obs)
     w = tmp["weather"]
     if not w:
         return 0
-    upd = {f"weather.{k}": w[k] for k in ("temp", "source", "aws", "wind_speed", "wind_dir") if k in w}
+    upd = {f"weather.{k}": w[k] for k in ("temp", "source", "aws", "wind_speed", "wind_dir",
+                                          "precip_type", "precip_at", "precip_src") if k in w}
     ref.update(upd)
     print(f"[{site_id}] AWS {st['name']} {obs['time']} 기온 {obs.get('temp')} 풍속 {obs.get('wind10')} 반영")
     return 1
