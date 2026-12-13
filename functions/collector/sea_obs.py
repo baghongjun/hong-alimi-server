@@ -110,10 +110,10 @@ def fetch_one(key, stn, now):
         return _one_cache[ck]
     found = None
     for tm in (base, base - timedelta(minutes=30)):
-        for _ in range(3):
+        for _ in range(2):
             try:
                 r = requests.get(URL, params={"tm": tm.strftime("%Y%m%d%H%M"), "stn": stn, "help": 0, "authKey": key},
-                                 timeout=(4, 20))
+                                 timeout=(4, 8))
                 r.raise_for_status()
                 found = parse(r.text).get(str(stn))
                 break               # 응답이 왔으면(자료가 비어 있어도) 이 시각은 끝
@@ -123,3 +123,31 @@ def fetch_one(key, stn, now):
             break
     _one_cache[ck] = found
     return found
+
+
+_BUOYS = None
+
+
+def _buoys():
+    """부이·등표 위치 목록(sea_buoys.json). 전국 요청이 실패해도 가까운 부이를 고를 수 있게 미리 적어 둔 것."""
+    global _BUOYS
+    if _BUOYS is None:
+        import json
+        with open(os.path.join(os.path.dirname(__file__), "sea_buoys.json"), encoding="utf-8") as f:
+            _BUOYS = json.load(f)
+    return _BUOYS
+
+
+def nearest_fresh(key, now, lat, lon, field, max_km, types, tries=3):
+    """가까운 순서로 부이를 한 곳씩 최신 관측으로 받아, field 값이 있는 첫 번째를 돌려준다 → (관측, 거리 km) 또는 None.
+    전국 요청(fetch_all)이 실패해도 동작하고, 어느 지역 양식장이든 자기 부이를 따로 받는다."""
+    cands = sorted(
+        ((distance_km(lat, lon, b["lat"], b["lon"]), b) for b in _buoys() if b["tp"] in types),
+        key=lambda x: x[0])
+    for km, b in cands[:tries]:
+        if km > max_km:
+            break
+        row = fetch_one(key, b["id"], now)
+        if row and row.get(field) is not None:
+            return row, km
+    return None

@@ -201,16 +201,29 @@ def _fresh_obs(o):
     return o
 
 
+def _sea_near(obs, site, field, types):
+    """가장 가까운 부이의 최신 관측. 부이를 따로 받는 방법을 먼저 쓰고, 안 되면 전국 자료(obs)에서 고른다."""
+    key = sea_obs.get_key()
+    if key:
+        try:
+            got = sea_obs.nearest_fresh(key, datetime.now(KST), site["lat"], site["lon"], field, sea_obs.WAVE_MAX_KM, types)
+            if got:
+                return got
+        except Exception:
+            pass
+    near = sea_obs.nearest(obs or {}, site["lat"], site["lon"], field, sea_obs.WAVE_MAX_KM, types=types)
+    return (_fresh_obs(near[0]), near[1]) if near else None
+
+
 def _apply_sea_obs(snap, obs, site):
     """바다 위 실측(부이·등표)으로 바람을, 수질측정소 수온이 없으면 수온을 채운다."""
     w = snap.setdefault("weather", {})
     stamp = datetime.now(KST).isoformat(timespec="minutes")
     # 해상 바람: 가까운 해양기상부이·등표 실측을 따로 담는다 (조위관측소는 항구라 제외).
     # 육상 바람(wind_speed 등)은 AWS·초단기실황 그대로 두고, 앱이 둘을 나란히 보여 준다.
-    near = sea_obs.nearest(obs, site["lat"], site["lon"], "ws", sea_obs.WAVE_MAX_KM, types=("B", "L", "C"))
+    near = _sea_near(obs, site, "ws", ("B", "L", "C"))
     if near:
         o, km = near
-        o = _fresh_obs(o)
         w["sea_wind_speed"] = o["ws"]
         if o.get("wd") is not None and o["ws"] > 0:
             w["sea_wind_dir"] = wind_dir_name(o["wd"])
@@ -221,10 +234,9 @@ def _apply_sea_obs(snap, obs, site):
         w["sea_wind_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
         w["sea_wind_at"] = stamp
     # 파고 실측: 가장 가까운 부이·등표의 값 (홈 파고 칸에 쓴다)
-    wave = sea_obs.nearest(obs, site["lat"], site["lon"], "wh", sea_obs.WAVE_MAX_KM)
+    wave = _sea_near(obs, site, "wh", ("B", "C", "L", "F", "J"))
     if wave:
         o, km = wave
-        o = _fresh_obs(o)
         sea = snap.setdefault("sea", {})
         sea["wave_obs"] = o["wh"]
         sea["wave_obs_src"] = f"{_SEA_OBS_TYPE.get(o['tp'], '해양관측')} {o['name']} {o['time']}, {km:.0f}km"
@@ -493,7 +505,11 @@ def build_snapshot(site_id, site=None, prev=None):
         # 바다 위 실측(해양기상부이·등표·조위관측소): 바다 바람과 수온
         if sea_obs.get_key():
             try:
-                _apply_sea_obs(snap, sea_obs.fetch_all(sea_obs.get_key(), now), site)
+                try:
+                    all_obs = sea_obs.fetch_all(sea_obs.get_key(), now)
+                except Exception:
+                    all_obs = {}        # 전국 요청이 안 돼도 가까운 부이는 따로 받는다
+                _apply_sea_obs(snap, all_obs, site)
             except Exception as e:
                 snap["errors"].append(f"기상청 해양 관측: {e}")
         _keep_prev_sea_obs(snap, prev, now)
