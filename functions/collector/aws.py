@@ -59,7 +59,9 @@ def parse_latest(text):
                 "wd10": _num(r[6]) if ws10 is not None and ws10 > 0 else None,
                 # 강수감지(0/1, 없는 지점은 None)와 15분 누적 강수량(mm)
                 "re": _num(r[9]) if len(r) > 9 else None,
-                "rn15": _num(r[10]) if len(r) > 10 else None}
+                "rn15": _num(r[10]) if len(r) > 10 else None,
+                # 오늘 0시부터 쌓인 강수량(mm). 눈은 녹인 물의 양으로 잰다
+                "rn_day": _num(r[13]) if len(r) > 13 else None}
     return None
 
 

@@ -214,6 +214,8 @@ def _apply_aws(snap, st, km, obs):
         # '실황'이 들어가야 앱이 "… 기준"으로 보여준다
         w["source"] = f"기상청 실황(AWS {st['name']} {obs['time']}, {km:.0f}km)"
         w["aws"] = {"id": st["id"], "name": st["name"], "km": round(km, 1), "time": obs["time"]}
+    if obs.get("rn_day") is not None and 0 <= obs["rn_day"] < 1000:
+        w["precip_day"] = obs["rn_day"]
     pt = aws_precip(obs, w.get("precip_type"))
     if pt is not None:
         w["precip_type"] = pt

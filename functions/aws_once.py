@@ -34,7 +34,7 @@ def _save(db, site_id, st, km, obs) -> int:
     if not w:
         return 0
     upd = {f"weather.{k}": w[k] for k in ("temp", "source", "aws", "wind_speed", "wind_dir",
-                                          "precip_type", "precip_at", "precip_src") if k in w}
+                                          "precip_type", "precip_at", "precip_src", "precip_day") if k in w}
     ref.update(upd)
     print(f"[{site_id}] AWS {st['name']} {obs['time']} 기온 {obs.get('temp')} 풍속 {obs.get('wind10')} 반영")
     return 1
