@@ -245,10 +245,49 @@ def site_warning_keywords(site):
 _PWN_CACHE = {}
 
 
+_PWN_PAGE = "https://www.weather.go.kr/weather/special/special_day_05.jsp"
+
+
+def _pwn_page_text(raw):
+    """날씨누리 '기상특보 현황' 글 → 특보 현황 항목 [{"t6": 발효, "t7": 예비, "tmFc": 발표시각}], 읽을 수 없으면 None."""
+    import re, html as _h
+    t = re.sub(r"<script.*?</script>|<style.*?</style>", "", raw, flags=re.S)
+    t = _h.unescape(re.sub(r"<[^>]+>", "\n", t))
+    t = re.sub(r"[ \t]+", " ", t)
+    a = t.find("기상특보 현황 :")
+    b = t.find("예비 기상특보 현황")
+    if a < 0 or b < 0 or b < a:
+        return None
+    head, prelim = t[a:b], t[b:]
+
+    def lines(block):
+        end = block.find("<참고사항>")
+        block = block[:end] if end >= 0 else block
+        return "\n".join(ln.strip() for ln in block.splitlines() if re.match(r"\s*o\s", ln) and ":" in ln)
+
+    m = re.search(r"(\d{4})년 (\d+)월 (\d+)일 (\d+)시 (\d+)분 발표", head)
+    tm = f"{int(m[1]):04d}{int(m[2]):02d}{int(m[3]):02d}{int(m[4]):02d}{int(m[5]):02d}" if m else ""
+    return [{"t6": lines(head), "t7": lines(prelim), "tmFc": tm}]
+
+
+def _pwn_from_page():
+    r = _session.get(_PWN_PAGE, headers={"User-Agent": "Mozilla/5.0"}, timeout=TIMEOUT)
+    r.raise_for_status()
+    return _pwn_page_text(r.content.decode("euc-kr", errors="ignore"))
+
+
 def _pwn_items(service_key):
-    """특보 현황 원문(발효 t6, 예비 t7, 발표시각 tmFc). 한 번 실행에 한 번만 부른다."""
+    """특보 현황 원문(발효 t6, 예비 t7, 발표시각 tmFc). 한 번 실행에 한 번만 부른다.
+    기상청 날씨누리 '기상특보 현황' 화면을 먼저 보고, 읽지 못하면 공공데이터포털 API를 쓴다."""
     if service_key in _PWN_CACHE:
         return _PWN_CACHE[service_key]
+    try:
+        items = _pwn_from_page()
+        if items is not None:
+            _PWN_CACHE[service_key] = items
+            return items
+    except Exception:
+        pass
     r = _session.get(
         "https://apis.data.go.kr/1360000/WthrWrnInfoService/getPwnStatus",
         params={"serviceKey": service_key, "pageNo": 1, "numOfRows": 10, "dataType": "JSON"},
