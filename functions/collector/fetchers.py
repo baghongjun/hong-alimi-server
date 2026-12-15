@@ -299,14 +299,21 @@ _WIDE = {"12A20000": "서해중부전해상", "12A30000": "서해남부전해상
          "12C30000": "동해북부전해상"}
 
 
+# 기상청은 한 바다에 특보가 모두 걸리면 '동해남부전해상·동해중부전해상·동해북부전해상' 대신 '동해전해상'처럼 합쳐 적는다.
+_WIDE_MERGED = {"서해중부전해상": "서해전해상", "서해남부전해상": "서해전해상",
+                "남해서부전해상": "남해전해상", "남해동부전해상": "남해전해상",
+                "동해남부전해상": "동해전해상", "동해중부전해상": "동해전해상", "동해북부전해상": "동해전해상"}
+
+
 def _with_wide(keywords):
     """특보 글에는 구역이 '동해중부전해상'(그 바다 전체)처럼 적히기도 한다. 이 양식장 구역이 속한 바다의 '전해상'도 같이 본다."""
     from .sea_zones import SEA_ZONES
     out = list(keywords)
     for k in keywords:
         wide = _WIDE.get(SEA_ZONES.get(k))
-        if wide and wide not in out:
-            out.append(wide)
+        for w in (wide, _WIDE_MERGED.get(wide)):
+            if w and w not in out:
+                out.append(w)
     return out
 
 
