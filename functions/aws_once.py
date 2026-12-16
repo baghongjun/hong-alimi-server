@@ -24,7 +24,8 @@ def _save(db, site_id, st, km, obs) -> int:
     if not prev:
         return 0
     pw = prev.get("weather") or {}
-    if (pw.get("aws") or {}).get("id") == st["id"] and (pw.get("aws") or {}).get("time") == obs["time"]:
+    if (pw.get("aws") or {}).get("id") == st["id"] and (pw.get("aws") or {}).get("time") == obs["time"] \
+            and (obs.get("rn_day") is None or "precip_day" in pw):
         return 0                                  # 이미 반영된 값
     from collector.snapshot import _apply_aws
     # 눈은 초단기실황(기상청)이 정한 강수형태로만 본다 (전체 수집이 precip_kma 에 남겨 둔다)

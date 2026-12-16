@@ -538,7 +538,7 @@ def build_snapshot(site_id, site=None, prev=None):
             if at.get("id") and pw.get("temp") is not None:
                 # 직전 AWS 값은 항상 그대로 둔다 (기온이 "-"로 비지 않게). 가장 가까운 지점의 새 값은
                 # aws_once.py가 오는 대로 덮어쓴다.
-                for k in ("temp", "wind_speed", "wind_dir", "source", "aws"):
+                for k in ("temp", "wind_speed", "wind_dir", "source", "aws", "precip_day"):
                     if pw.get(k) is not None:
                         w[k] = pw[k]
             else:                                    # 받아 둔 AWS 값이 한 번도 없으면 예보로 채우지 않고 비워 둔다
